@@ -1225,8 +1225,8 @@ Each item is its own pull request and leaves `main` working.
 
 | item | what | size | state | after | waits on |
 |---|---|---|---|---|---|
-| [37.1](../design/work/37.1-why-and-rests-in-the-words.md) | The words: `STOL-why` and `STOL-rests` in the spec, **why** and **rests** in the glossary with the four kinds, a section of the weavecode guide | XS | ready | — | — |
-| [37.2](../design/work/37.2-the-engine-reads-why.md) | The engine reads and keeps `why` at the top of a weave and on a state; one that is empty, over 500 bytes or holds a control character is refused where it is written. It decides nothing | XS | ready | — | — |
+| [37.1](../design/work/37.1-why-and-rests-in-the-words.md) | The words: `STOL-why` and `STOL-rests` in the spec, **why** and **rests** in the glossary with the four kinds, a section of the weavecode guide | XS | done | — | — |
+| [37.2](../design/work/37.2-the-engine-reads-why.md) | The engine reads and keeps `why` at the top of a weave and on a state; one that is empty, over 500 bytes or holds a control character is refused where it is written. It decides nothing | XS | done | — | — |
 | [37.3](../design/work/37.3-the-engine-reads-rests.md) | The engine reads and keeps `rests` on a state: `finished`, `failed`, `returned` or `forwarded`; any other word is refused in words that list the four. It decides nothing | XS | ready | 37.2 | — |
 | [37.4](../design/work/37.4-rests-beside-a-call-is-a-fault.md) | `rests` on a state with a call is a construction fault, `rests-beside-call`, placed by `stol check` at the key | XS | ready | 37.3 | — |
 | [37.5](../design/work/37.5-the-cue-and-the-schema-take-both.md) | `cue/weavecode.cue` and `schema/weavecode.schema.json` take both keys, with fixtures the engine reads the same way | XS | ready | 37.4 | — |
