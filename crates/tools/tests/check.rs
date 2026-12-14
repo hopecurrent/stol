@@ -536,3 +536,97 @@ fn check_0048_stol_rests_places_rests_beside_a_call_at_its_key() {
         "state \"checking\" says `rests` (`finished`) and has a call: a record in a state with a call is not at rest; write `rests` on the state the call's way out goes to"
     );
 }
+
+/// Decision 0048's weave, but `broken` says no `rests`: one state says
+/// `rests`, and `broken` has no way out and says none.
+const RESTS: &str = r#"{
+  "weavecode": 0.1,
+  "start": "checking",
+  "state": {
+    "checking": {
+      "move": [
+        { "when": { "eq": ["result", "refused"] }, "go": "sent-back" },
+        { "when": { "field": "error" }, "go": "broken" },
+        { "go": "ready" }
+      ]
+    },
+    "sent-back": {
+      "rests": "returned",
+      "move": [{ "when": { "eq": ["said-more", true] }, "go": "checking" }]
+    },
+    "ready": { "rests": "finished" },
+    "broken": {}
+  }
+}"#;
+
+/// `STOL-rest-not-said`, decision 0048, point 12; item 37.6: in a weave
+/// with a state that says `rests`, a state with no way out that says none
+/// is a warning, placed at that state's key under `state`, code
+/// `rest-not-said`, its words naming the state and the four kinds. It is
+/// not a fault: `check` says nothing, so `stol check` exits 0 and the stol
+/// starts the weave. A state that says `rests`, and one with a way out,
+/// are not said.
+#[test]
+fn check_0048_rest_not_said_warns_of_a_state_with_no_way_out_at_its_key() {
+    assert_eq!(check(RESTS), Vec::<Fault>::new());
+    assert_eq!(
+        warnings(RESTS),
+        [Fault {
+            line: 17,
+            column: 5,
+            path: "/state/broken".to_string(),
+            code: "rest-not-said",
+            message: "state \"broken\": it has no way out and says no \"rests\", in a weave that says \"rests\"; say how a record held here rests: \"finished\", \"failed\", \"returned\" or \"forwarded\"".to_string(),
+        }]
+    );
+}
+
+/// `STOL-rest-not-said`, decision 0048, point 12; item 37.6: the same
+/// weave with no `rests` at all has no such warning, whatever its states,
+/// so no weave written before the decision gains one.
+#[test]
+fn check_0048_rest_not_said_is_not_said_in_a_weave_with_no_rests() -> TestResult {
+    let weave = RESTS
+        .replace("      \"rests\": \"returned\",\n", "")
+        .replace("{ \"rests\": \"finished\" }", "{}");
+
+    assert!(!weave.contains("rests"));
+    assert_eq!(Weave::from_json(&weave)?.states().len(), 4);
+    assert_eq!(warned(&weave), []);
+    Ok(())
+}
+
+/// `STOL-rest-not-said`, decision 0048, point 12; item 37.6: a state only
+/// a way out names, which the stol makes with no way out, is said once, as
+/// `unwritten-state` at the way out, and not as a rest not said: it has no
+/// key under `state` to be placed at.
+#[test]
+fn check_0048_rest_not_said_is_said_only_of_a_state_written() {
+    let weave = r#"{ "weavecode": 0.1, "start": "a", "state": { "a": { "move": [{ "when": { "field": "x" }, "go": "b" }, { "go": "c" }] }, "b": { "rests": "finished" } } }"#;
+
+    assert_eq!(
+        warned(weave),
+        [("unwritten-state", "/state/a/move/1".to_string())]
+    );
+}
+
+/// `STOL-rest-not-said`, decision 0048, point 12; item 37.6: no example
+/// weave says `rests` before item 37.9, so `stol check` on each gives no
+/// `rest-not-said`.
+#[test]
+fn check_0048_rest_not_said_is_said_of_no_example_weave() {
+    let examples = [
+        DEV,
+        include_str!("../../../examples/intake/intake.stol.json"),
+        include_str!("../../../examples/issues/issues.stol.json"),
+    ];
+
+    for weave in examples {
+        assert_eq!(check(weave), Vec::<Fault>::new());
+        assert!(
+            warnings(weave)
+                .iter()
+                .all(|warning| warning.code != "rest-not-said")
+        );
+    }
+}

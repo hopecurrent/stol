@@ -45,6 +45,9 @@
 >
 > 2026-12-14: §2.10 for decision 0048 (item 37.1): `STOL-words` has `why`
 > and `rests`; `STOL-why` and `STOL-rests` are new.
+>
+> 2026-12-14: §2.11 for decision 0048 (item 37.6): `STOL-rest-not-said` is
+> new.
 
 A stol is a mechanical gate: it consumes records, checks them against a
 declared set of rules, and produces records that become input for other stols.
@@ -533,3 +536,11 @@ same as one object. It MUST exit 0 when every case passed, 1 when one did
 not or a weave has faults, which are printed as `stol check` prints them
 and whose cases are not run, and 2 when a case or a weave could not be
 read.
+
+**`STOL-rest-not-said`.** In a weave where any state says `rests`
+(`STOL-rests`), `stol check` MUST warn of each state written under `state`
+that has no way out and says no `rests`: code `rest-not-said`, placed at
+the state's key, in words that name the state and the four kinds
+(decision 0048, point 12). A weave where no state says `rests` MUST get no
+such warning, whatever its states. It is a warning and not a fault: `stol
+check` MUST still exit 0 for it, and a stol MUST start the weave.
