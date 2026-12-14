@@ -307,6 +307,15 @@
                 "query"
             ]
         },
+        "Rests": {
+            "description": "#Rests is a kind of rest (STOL-rests): the four, and no other.",
+            "enum": [
+                "finished",
+                "failed",
+                "returned",
+                "forwarded"
+            ]
+        },
         "Right": {
             "description": "On the right anything is a value written as itself, except an object\nwhose one key is `field` or `query`, which is that block, and one whose\none key is `value`, which is not read.",
             "anyOf": [
@@ -382,6 +391,10 @@
                     "description": "The state's command; the JSON it printed is for the ways out to read.",
                     "$ref": "#/$defs/Line"
                 },
+                "rests": {
+                    "description": "That a record held in the state has come to rest there, and which\nkind of rest it is. Not beside a command: `_faults` refuses that.",
+                    "$ref": "#/$defs/Rests"
+                },
                 "run": {
                     "description": "The state's command; the record is left as it was.",
                     "$ref": "#/$defs/Line"
@@ -389,6 +402,10 @@
                 "take": {
                     "description": "The state's command; the record is replaced by what it printed.",
                     "$ref": "#/$defs/Line"
+                },
+                "why": {
+                    "description": "What the state is for, in one sentence (decision 0048).",
+                    "$ref": "#/$defs/Why"
                 }
             }
         },
@@ -408,6 +425,12 @@
                     "$ref": "#/$defs/Failed"
                 }
             ]
+        },
+        "Why": {
+            "type": "string",
+            "description": "#Why is one sentence that says what a weave or a state is for\n(STOL-why): not empty, with no control character, which is U+0000 to\nU+001F and U+007F to U+009F as the engine reads one, and at most 500\ncharacters. The engine's limit is 500 bytes: `_faults` in #Weave holds a\n`why` to that, and the JSON Schema made from this file cannot.",
+            "maxLength": 500,
+            "pattern": "^[^\u0000-\u001f-]+$"
         }
     },
     "type": "object",
@@ -448,6 +471,10 @@
         "weavecode": {
             "description": "The weavecode version, required; only 0.1 is read (decision 0039, point 17).",
             "const": 0.1
+        },
+        "why": {
+            "description": "What the weave is for, in one sentence (decision 0048, point 9).",
+            "$ref": "#/$defs/Why"
         }
     },
     "required": [

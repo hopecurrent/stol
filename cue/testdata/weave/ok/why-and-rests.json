@@ -1,0 +1,24 @@
+{
+  "weavecode": 0.1,
+  "why": "An issue is checked, and comes back refused or goes on as work.",
+  "start": "checking",
+  "state": {
+    "checking": {
+      "why": "The free checks: words, fields, size.",
+      "take": "mechanical",
+      "move": [
+        { "completed": "sent-back", "when": { "eq": ["result", "refused"] } },
+        { "completed": "ready" },
+        { "failed": "broken" }
+      ]
+    },
+    "sent-back": {
+      "why": "Refused, with the reasons; it goes on when the sender says more.",
+      "rests": "returned",
+      "move": [{ "go": "checking", "when": { "eq": ["said-more", true] } }]
+    },
+    "ready":  { "why": "Fit to be worked.", "rests": "finished" },
+    "broken": { "why": "A check could not run.", "rests": "failed" },
+    "elsewhere": { "rests": "forwarded" }
+  }
+}
