@@ -19,6 +19,10 @@
 //! - A state says its name, and under it what it runs: its command, after
 //!   `take` or `query` when it has one of those verbs (`send refusal`,
 //!   `take mechanical`, `query ci`), a list written as its words.
+//! - A state that says `rests` says its kind under its name, in words:
+//!   `finished`, `failed`, `returned` or `forwarded` (**`STOL-rests`**,
+//!   decision 0048, point 13). A state that says none is drawn as it was
+//!   before the key was. `why` is not drawn.
 //! - The main path is drawn first, so the drawing lays it down the page,
 //!   on the left where the layout puts what is written first there: from
 //!   the start, each state's way out with no condition, taken when its
@@ -36,8 +40,8 @@
 //!
 //! In DOT each state is a node `s` and its place, labelled with its name;
 //! the start is drawn from a point and each end to a double circle, and a
-//! command is the second line of its state's label. Both drawings are
-//! written from one [`Drawing`].
+//! kind of rest, then a command, is the next line of its state's label.
+//! Both drawings are written from one [`Drawing`].
 
 use std::fmt::Write as _;
 
@@ -45,7 +49,7 @@ use serde_json::Value;
 use stol_core::{Exited, Expr, Op};
 
 use stol_engine::construct::{ConstructionError, Line, Verb};
-use stol_engine::define::{Weave, write_duration};
+use stol_engine::define::{Rests, Weave, write_duration};
 
 use crate::check::refused;
 
@@ -96,6 +100,10 @@ pub struct Drawing {
 pub struct State {
     /// The state's name, as the weave writes it.
     pub name: String,
+    /// **`STOL-rests`.** How a record held in it rests, as the state's
+    /// `rests` says, or `None` for a state that says none (decision 0048,
+    /// point 13).
+    pub rests: Option<Rests>,
     /// What it runs, `take work` or `send refusal`, or `None` for a state
     /// with no command (decision 0028, item 24.17).
     pub command: Option<String>,
@@ -183,6 +191,7 @@ impl Drawing {
             .filter_map(|old| names.get(*old))
             .map(|name| State {
                 name: (*name).to_string(),
+                rests: weave.rests_of(name),
                 command: weave.command(name).map(|command| {
                     let line = match &command.line {
                         Line::String(line) => line.clone(),
@@ -236,6 +245,9 @@ impl Drawing {
             }
         }
         for (state, id) in self.states.iter().zip(&ids) {
+            if let Some(rests) = state.rests {
+                let _ = writeln!(text, "    {id} : {}", rests.word());
+            }
             if let Some(command) = &state.command {
                 let _ = writeln!(text, "    {id} : {}", escaped(command));
             }
@@ -273,6 +285,10 @@ impl Drawing {
         ));
         for (place, state) in self.states.iter().enumerate() {
             let mut label = quoted(&state.name);
+            if let Some(rests) = state.rests {
+                label.push_str("\\n");
+                label.push_str(rests.word());
+            }
             if let Some(command) = &state.command {
                 label.push_str("\\n");
                 label.push_str(&quoted(command));

@@ -6,7 +6,8 @@
 //! `--format mermaid` is the default. Run as a user runs it, as a process.
 //!
 //! No spec id names the drawing yet; each test names the decision and the
-//! item.
+//! item, but for how a state rests, which is **`STOL-rests`** (decision
+//! 0048, point 13).
 
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -544,4 +545,75 @@ fn graph_0026_24_5_the_xml_check_refuses_what_is_not_xml() {
     assert!(
         well_formed("<?xml version=\"1.0\"?><svg a='&#60;'><!-- c --><t>&#x3c;</t></svg>").is_ok()
     );
+}
+
+/// The weave of decision 0048, point 5: `sent-back` rests returned and has
+/// a way out, `ready` rests finished, `broken` rests failed, and `checking`
+/// says no `rests`.
+const RESTING: &str = r#"{
+  "weavecode": 0.1,
+  "why": "An issue is checked, and comes back refused or goes on as work.",
+  "start": "checking",
+  "state": {
+    "checking": {
+      "why": "The free checks: words, fields, size.",
+      "take": "mechanical",
+      "move": [
+        { "completed": "sent-back", "when": { "eq": ["result", "refused"] } },
+        { "completed": "ready" },
+        { "failed": "broken" }
+      ]
+    },
+    "sent-back": {
+      "why": "Refused, with the reasons; it goes on when the sender says more.",
+      "rests": "returned",
+      "move": [{ "go": "checking", "when": { "eq": ["said-more", true] } }]
+    },
+    "ready":  { "why": "Fit to be worked.", "rests": "finished" },
+    "broken": { "why": "A check could not run.", "rests": "failed" }
+  }
+}"#;
+
+/// **`STOL-rests`**, decision 0048, point 13: `stol graph` draws the
+/// decision's weave in each format with each state's kind of rest under its
+/// name: in Mermaid a line of the state's own, in DOT the second line of
+/// its label, and in SVG the line of text after its name, in one box with
+/// it. `checking`, which says none, has only its command there, and no
+/// `why` is drawn.
+#[test]
+fn stol_rests_graph_draws_the_kind_in_each_format() -> TestResult {
+    let mermaid = drawn(&["-"], RESTING)?;
+    let dot = drawn(&["--format", "dot", "-"], RESTING)?;
+    let svg = drawn(&["--format", "svg", "-"], RESTING)?;
+    let texts = well_formed(&svg)?;
+    for (id, name, under) in [
+        ("sent_back", "sent-back", "returned"),
+        ("ready", "ready", "finished"),
+        ("broken", "broken", "failed"),
+        ("checking", "checking", "take mechanical"),
+    ] {
+        let lines: Vec<&str> = mermaid
+            .lines()
+            .filter_map(|line| line.strip_prefix(&format!("    {id} : ")))
+            .collect();
+        assert_eq!(lines, [under], "{mermaid}");
+        assert!(
+            dot.contains(&format!(" [label=\"{name}\\n{under}\"];\n")),
+            "{dot}"
+        );
+        let (_, after) = svg
+            .split_once(&format!(">{name}</tspan><tspan "))
+            .ok_or_else(|| format!("{name} has no second line: {svg}"))?;
+        let (_, line) = after.split_once('>').ok_or("a tag that is not closed")?;
+        assert!(
+            line.starts_with(&format!("{under}</tspan></text>")),
+            "{name} is not drawn over {under}: {svg}"
+        );
+        assert!(texts.contains(name) && texts.contains(under), "{texts:?}");
+    }
+    for drawing in [&mermaid, &dot, &svg] {
+        assert!(!drawing.contains("Fit to be worked"), "{drawing}");
+        assert!(!drawing.contains("An issue is checked"), "{drawing}");
+    }
+    Ok(())
 }
