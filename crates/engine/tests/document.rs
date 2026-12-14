@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use stol_core::{Exited, Expr, Op, Times, WayOut, way_out};
 use stol_engine::construct::{ConstructionError, Stol, StolParts};
 use stol_engine::define::{Weave, days, minutes, read_duration, write_duration};
-use stol_engine::{Command, Line, Verb};
+use stol_engine::{Arrival, Command, Ended, Engine, Line, MemoryStore, Stepped, Verb};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -257,7 +257,7 @@ fn stol_entry_a_weave_that_says_what_it_consumes_is_not_read() {
         .unwrap_or_default();
     assert!(
         error.starts_with(
-            "unknown field `consumes`, expected one of `weavecode`, `loom`, `start`, `says`, `event`, `entries`"
+            "unknown field `consumes`, expected one of `weavecode`, `why`, `loom`, `start`, `says`, `event`, `entries`"
         ),
         "{error}"
     );
@@ -285,7 +285,7 @@ fn stol_no_produce_a_weave_that_says_what_it_produces_is_not_read() {
         .unwrap_or_default();
     assert!(
         error.starts_with(
-            "unknown field `produces`, expected one of `weavecode`, `loom`, `start`, `says`, `event`, `entries`, `state`, `states`"
+            "unknown field `produces`, expected one of `weavecode`, `why`, `loom`, `start`, `says`, `event`, `entries`, `state`, `states`"
         ),
         "{error}"
     );
@@ -486,7 +486,7 @@ fn stol_construct_weave_document_errors_say_what_is_wrong() {
         (r#"{ "state": [] }"#.to_string(), "each state"),
         (
             r#"{ "weavecode": 0.1, "state": { "a": { "moves": [] } } }"#.to_string(),
-            "unknown field `moves`, expected one of `run`, `take`, `query`, `move`",
+            "unknown field `moves`, expected one of `why`, `run`, `take`, `query`, `move`",
         ),
         (
             r#"{ "weavecode": 0.1, "state": { "a": "b" } }"#.to_string(),
@@ -1174,5 +1174,224 @@ fn stol_verb_a_weave_says_each_states_command() -> TestResult {
         })
     );
     assert_eq!(weave.command("b"), None);
+    Ok(())
+}
+
+/// The weave of the `STOL-why` tests: a `why` at its top and on every
+/// state, with a `when`, an `otherwise`, an `after` and a command.
+const WITH_WHY: &str = r#"{
+  "weavecode": 0.1,
+  "why": "A change is checked, and lands or is parked.",
+  "start": "posted",
+  "state": {
+    "posted": {
+      "why": "Where a change comes in.",
+      "move": [{ "when": { "field": "green" }, "go": "checking" }, { "otherwise": "parked" }]
+    },
+    "parked": {
+      "why": "Not green yet; it is looked at again in a minute.",
+      "move": [{ "after": "1m", "go": "posted" }]
+    },
+    "checking": {
+      "why": "The check runs.",
+      "take": "check",
+      "move": [{ "completed": "landed" }, { "failed": "parked" }]
+    },
+    "landed": { "why": "Checked, and on main." }
+  }
+}"#;
+
+/// `json` with every `why` taken out: the one at the top and each state's.
+fn without_why(json: &str) -> Result<String, serde_json::Error> {
+    let mut weave: Value = serde_json::from_str(json)?;
+    if let Some(top) = weave.as_object_mut() {
+        top.remove("why");
+    }
+    let states = weave.get_mut("state").and_then(Value::as_object_mut);
+    for body in states.into_iter().flat_map(|states| states.values_mut()) {
+        if let Some(body) = body.as_object_mut() {
+            body.remove("why");
+        }
+    }
+    serde_json::to_string(&weave)
+}
+
+/// Why a weave that writes `why` as `text`, at the top or on a state, is
+/// not read: what the reader says of each place.
+fn why_refused(text: &Value) -> Result<[String; 2], String> {
+    let places = [
+        format!("{{ \"weavecode\": 0.1, \"start\": \"a\",\n  \"why\": {text} }}"),
+        format!(
+            "{{ \"weavecode\": 0.1, \"start\": \"a\", \"state\": {{ \"a\": {{\n  \"why\": {text} }} }} }}"
+        ),
+    ];
+    let mut said = Vec::new();
+    for json in places {
+        match Weave::from_json(&json) {
+            Ok(_) => return Err(format!("{json} was read")),
+            Err(error) => said.push(error.to_string()),
+        }
+    }
+    <[String; 2]>::try_from(said).map_err(|said| format!("{said:?}"))
+}
+
+/// **`STOL-why`.** A weave says what it is for at its top and what each
+/// state is for on the state (decision 0048, points 5 and 9): both are
+/// read and kept, a state that says none has none, and the weave is
+/// written back with each where it was read.
+#[test]
+fn stol_why_a_weave_and_a_state_say_why_and_both_are_read_back() -> TestResult {
+    let weave = Weave::from_json(WITH_WHY)?;
+
+    assert_eq!(
+        weave.why(),
+        Some("A change is checked, and lands or is parked.")
+    );
+    assert_eq!(weave.why_of("posted"), Some("Where a change comes in."));
+    assert_eq!(weave.why_of("checking"), Some("The check runs."));
+    assert_eq!(weave.why_of("landed"), Some("Checked, and on main."));
+    assert_eq!(weave.why_of("nowhere"), None);
+
+    let written: Value = serde_json::from_str(&weave.to_json())?;
+    assert_eq!(written, serde_json::from_str::<Value>(WITH_WHY)?);
+    assert_eq!(Weave::from_json(&weave.to_json())?, weave);
+
+    let plain = Weave::from_json(&without_why(WITH_WHY)?)?;
+    assert_eq!(plain.why(), None);
+    assert_eq!(plain.why_of("posted"), None);
+    assert!(!plain.to_json().contains("why"));
+
+    // The longest `why` there may be, in bytes, is read.
+    let longest = "é".repeat(250);
+    let json = format!(r#"{{ "weavecode": 0.1, "start": "a", "why": "{longest}" }}"#);
+    assert_eq!(Weave::from_json(&json)?.why(), Some(longest.as_str()));
+    Ok(())
+}
+
+/// **`STOL-why`.** An empty `why` is refused where it is written, at the
+/// top and on a state, in words that say to leave the key out (decision
+/// 0048, point 10).
+#[test]
+fn stol_why_an_empty_why_is_refused_in_words_that_say_to_leave_it_out() -> TestResult {
+    for said in why_refused(&json!(""))? {
+        assert!(said.contains("`why` is empty"), "{said}");
+        assert!(said.contains("leave the key out"), "{said}");
+        assert!(said.contains("at line 2 column"), "{said}");
+    }
+    Ok(())
+}
+
+/// **`STOL-why`.** A `why` over 500 bytes is refused where it is written,
+/// in words that say its size and the most there may be: bytes, not
+/// characters (decision 0048, point 10).
+#[test]
+fn stol_why_a_why_over_500_bytes_is_refused() -> TestResult {
+    for text in ["x".repeat(501), format!("{}x", "é".repeat(250))] {
+        for said in why_refused(&json!(text))? {
+            assert!(
+                said.contains("`why` is 501 bytes: a `why` is at most 500 bytes"),
+                "{said}"
+            );
+            assert!(said.contains("at line 2"), "{said}");
+        }
+    }
+    Ok(())
+}
+
+/// **`STOL-why`.** A `why` that holds a control character, a new line and
+/// a tab included, is refused where it is written, in words that say which
+/// (decision 0048, point 10).
+#[test]
+fn stol_why_a_why_with_a_control_character_is_refused() -> TestResult {
+    for (text, control) in [
+        ("one\ntwo", r"'\n'"),
+        ("one\ttwo", r"'\t'"),
+        ("bell\u{7}", r"'\u{7}'"),
+        ("delete\u{7f}", r"'\u{7f}'"),
+        ("next\u{85}line", r"'\u{85}'"),
+    ] {
+        for said in why_refused(&json!(text))? {
+            assert!(
+                said.contains(&format!("`why` holds the control character {control}")),
+                "{said}"
+            );
+            assert!(said.contains("holds no control character"), "{said}");
+            assert!(said.contains("at line 2"), "{said}");
+        }
+    }
+    Ok(())
+}
+
+/// **`STOL-why`.** A `why` is a string, written once: any other value,
+/// `null` too, and a second `why` on one state are refused.
+#[test]
+fn stol_why_a_why_is_one_string() -> TestResult {
+    for text in [json!(null), json!(3), json!(["a"])] {
+        for said in why_refused(&text)? {
+            assert!(said.contains("expected a string"), "{said}");
+        }
+    }
+    let twice =
+        r#"{ "weavecode": 0.1, "start": "a", "state": { "a": { "why": "x", "why": "y" } } }"#;
+    let said = Weave::from_json(twice)
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(said.contains("duplicate field `why`"), "{said}");
+    Ok(())
+}
+
+/// Every step of three records through the weave `json` writes: one
+/// that is green, one that is not, and their command's ending and a timer.
+fn stepped(json: &str) -> Result<Vec<Stepped>, Box<dyn Error>> {
+    let mut parts: StolParts<Value> = Weave::from_json(json)?
+        .parts("changes")
+        .map_err(|errors| format!("{errors:?}"))?;
+    parts.manifest.endpoint = "http://changes.test".to_string();
+    let stol = Stol::new(parts).map_err(|errors| format!("{errors:?}"))?;
+    let mut engine = Engine::new(stol, MemoryStore::new());
+    let ended = |number, exited| Ended {
+        number,
+        exited,
+        printed: Vec::new(),
+        ending: stol_engine::step::Ending::default(),
+    };
+    Ok(vec![
+        engine.step(
+            &[
+                Arrival::handed(json!({ "green": true })),
+                Arrival::handed(json!({ "green": false })),
+                Arrival::handed(json!({ "green": true })),
+            ],
+            &[],
+            0,
+        )?,
+        engine.step(
+            &[],
+            &[ended(1, Exited::Completed), ended(2, Exited::Failed)],
+            30_000,
+        )?,
+        engine.step(&[], &[], 60_000)?,
+        engine.step(&[], &[], 120_000)?,
+    ])
+}
+
+/// **`STOL-why`** / **`STOL-state-only`.** A `why` decides nothing
+/// (decision 0048, point 7): records stepped through a weave with a `why`
+/// on every state and through the same weave without one say the same
+/// thing at every step, move for move, and the stols built are the same
+/// table.
+#[test]
+fn stol_why_a_weave_with_why_steps_as_the_same_weave_without() -> TestResult {
+    let with = stepped(WITH_WHY)?;
+    let without = stepped(&without_why(WITH_WHY)?)?;
+
+    assert_eq!(with, without);
+    let moves: usize = with.iter().map(|step| step.moved.len()).sum();
+    assert!(moves >= 6, "the records moved: {with:?}");
+    assert!(
+        !format!("{with:?}").contains("why"),
+        "nothing a step says carries a `why`: {with:?}"
+    );
     Ok(())
 }

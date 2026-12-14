@@ -355,6 +355,15 @@ fn stol_words_the_reader_reads_exactly_the_words() -> TestResult {
         "$schema is not read"
     );
 
+    // `why`, at the top and on a state, says what the weave or the state
+    // is for (decision 0048, `STOL-why`): read and kept, it decides
+    // nothing, and it is no word of the five parts.
+    assert!(reads.remove("why"), "why is not listed");
+    assert!(
+        read(r#"{ "weavecode": 0.1, "why": "x", "start": "a", "state": { "a": { "why": "y" } } }"#),
+        "why is not read"
+    );
+
     let words: BTreeSet<String> = words().into_iter().map(str::to_string).collect();
     assert_eq!(reads, words);
     Ok(())

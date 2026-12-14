@@ -101,6 +101,15 @@ pub(super) struct Document {
         deserialize_with = "written"
     )]
     weavecode: Option<f64>,
+    /// **`STOL-why`.** What the weave is for, in one sentence (decision
+    /// 0048, point 9). Read by [`Why`], kept, and written back; nothing is
+    /// chosen by it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "a_why"
+    )]
+    why: Option<String>,
     /// The key a weave's name was written under before decision 0020:
     /// known, so that it is refused in words.
     #[serde(
@@ -179,6 +188,43 @@ fn named<'de, D: Deserializer<'de>>(
         )));
     }
     Ok(says)
+}
+
+/// **`STOL-why`.** The most bytes a `why` holds (decision 0048, point 10).
+const WHY_BYTES: usize = 500;
+
+/// **`STOL-why`.** A `why` as it is read, at the top of a weave or on a
+/// state: a string that is not empty, is at most [`WHY_BYTES`] bytes and
+/// holds no control character (decision 0048, point 10). Any other is
+/// refused while it is read, so serde_json places the fault at the value.
+struct Why(String);
+
+impl<'de> Deserialize<'de> for Why {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        if text.is_empty() {
+            return Err(D::Error::custom(
+                "`why` is empty: a `why` is one sentence that says what the weave or the state is for; leave the key out to say none",
+            ));
+        }
+        if text.len() > WHY_BYTES {
+            return Err(D::Error::custom(format!(
+                "`why` is {} bytes: a `why` is at most {WHY_BYTES} bytes",
+                text.len()
+            )));
+        }
+        if let Some(control) = text.chars().find(|char| char.is_control()) {
+            return Err(D::Error::custom(format!(
+                "`why` holds the control character {control:?}: a `why` holds no control character, a new line and a tab included"
+            )));
+        }
+        Ok(Self(text))
+    }
+}
+
+/// The value under `why` at the top, read by [`Why`].
+fn a_why<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    Why::deserialize(deserializer).map(|why| Some(why.0))
 }
 
 /// What `event` is refused with, at the top of a weave and on a way out.
@@ -318,9 +364,12 @@ impl<'de, F: Fn(&serde_json::Value) -> Result<(), String>> Visitor<'de> for Judg
 #[derive(Debug, Default)]
 struct States(Vec<(String, Body)>);
 
-/// What one state holds: its command, if it has one, and its ways out.
+/// What one state holds: its `why`, if it says one, its command, if it has
+/// one, and its ways out.
 #[derive(Debug, Default)]
 struct Body {
+    /// **`STOL-why`.** What the state is for (decision 0048, point 5).
+    why: Option<String>,
     command: Option<(Verb, Line)>,
     ways: Vec<WayOut>,
 }
@@ -344,11 +393,15 @@ impl Serialize for States {
     }
 }
 
-/// A state as it is written: one object, its command first, under its
-/// verb, then its ways out, a list under `move`; `{}` when it has neither.
+/// A state as it is written: one object, its `why` first, then its command,
+/// under its verb, then its ways out, a list under `move`; `{}` when it has
+/// none of them.
 impl Serialize for Body {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(None)?;
+        if let Some(why) = &self.why {
+            map.serialize_entry("why", why)?;
+        }
         if let Some((verb, line)) = &self.command {
             map.serialize_entry(word(*verb), line)?;
         }
@@ -391,10 +444,18 @@ impl<'de> DeserializeSeed<'de> for BodySeed<'_> {
             }
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Body, A::Error> {
-                const KEYS: [&str; 4] = ["run", "take", "query", "move"];
+                const KEYS: [&str; 5] = ["why", "run", "take", "query", "move"];
+                let mut why = None;
                 let mut ways = None;
                 let mut command: Option<(Verb, Line)> = None;
                 while let Some(key) = map.next_key::<String>()? {
+                    if key == "why" {
+                        if why.is_some() {
+                            return Err(A::Error::duplicate_field("why"));
+                        }
+                        why = Some(map.next_value::<Why>()?.0);
+                        continue;
+                    }
                     if key == "move" {
                         if ways.is_some() {
                             return Err(A::Error::duplicate_field("move"));
@@ -420,6 +481,7 @@ impl<'de> DeserializeSeed<'de> for BodySeed<'_> {
                     command = Some((verb, line));
                 }
                 Ok(Body {
+                    why,
                     command,
                     ways: ways.unwrap_or_default(),
                 })
@@ -731,6 +793,12 @@ impl From<Weave> for Document {
                 body.ways.push(way.clone());
             }
         }
+        for (state, why) in weave.whys {
+            // A `why` is read only on a state the document opens.
+            if let Some((_, body)) = states.iter_mut().find(|(name, _)| *name == state) {
+                body.why = Some(why);
+            }
+        }
         for command in weave.commands {
             // A command is read only into a state the document opens; the
             // first one given a state is written.
@@ -741,6 +809,7 @@ impl From<Weave> for Document {
 
         Self {
             weavecode: Some(WEAVECODE_VERSION),
+            why: weave.why,
             _loom: None,
             start: weave.start,
             says: weave.says,
@@ -768,11 +837,15 @@ impl TryFrom<Document> for Weave {
         }
         let mut weave = Self {
             start: document.start,
+            why: document.why,
             says: document.says,
             ..Self::default()
         };
         for (state, body) in document.state.0 {
             weave.ways.extend(body.ways);
+            if let Some(why) = body.why {
+                weave.whys.insert(state.clone(), why);
+            }
             if let Some((verb, line)) = body.command {
                 weave.commands.push(Command {
                     state: state.clone(),
