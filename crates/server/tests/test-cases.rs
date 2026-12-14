@@ -544,3 +544,197 @@ fn stol_test_a_case_checks_what_was_said() -> TestResult {
     assert_eq!(output.status.code(), Some(1));
     Ok(())
 }
+
+/// The weave of decision 0048, point 5: an issue is checked, and comes
+/// back refused, goes on as work, or the check could not run.
+const ISSUES: &str = r#"{
+  "weavecode": 0.1,
+  "why": "An issue is checked, and comes back refused or goes on as work.",
+  "start": "checking",
+  "state": {
+    "checking": {
+      "why": "The free checks: words, fields, size.",
+      "take": "mechanical",
+      "move": [
+        { "completed": "sent-back", "when": { "eq": ["result", "refused"] } },
+        { "completed": "ready" },
+        { "failed": "broken" }
+      ]
+    },
+    "sent-back": {
+      "why": "Refused, with the reasons; it goes on when the sender says more.",
+      "rests": "returned",
+      "move": [{ "go": "checking", "when": { "eq": ["said-more", true] } }]
+    },
+    "ready":  { "why": "Fit to be worked.", "rests": "finished" },
+    "broken": { "why": "A check could not run.", "rests": "failed" }
+  }
+}
+"#;
+
+/// A case of `ISSUES` whose one record, `i1`, is refused; with `rests`,
+/// it says how the record must rest.
+fn refused(rests: Option<&str>) -> Value {
+    let mut case = json!({
+        "why": "An issue refused is back with its sender.",
+        "post": [{ "id": "i1" }],
+        "answers": { "mechanical": { "i1": [{ "set": { "result": "refused" } }] } },
+        "expect": { "i1": { "trace": ["checking", "sent-back"] } }
+    });
+    if let Some(rests) = rests {
+        case["expect"]["i1"]["rests"] = json!(rests);
+    }
+    case
+}
+
+/// **`STOL-test`** / **`STOL-rests`.** A case may say how a record came to
+/// rest, as `rests` beside its trace (decision 0048, point 14): the
+/// `rests` of the state its trace ends in. On the weave of that decision's
+/// point 5, a refused record passes with `returned` and fails with
+/// `finished`, in words that say what the case wants and what the state
+/// says; how a record rests is printed after its trace, whether the case
+/// names it or not, and a case that writes no `rests` does not check it.
+#[test]
+fn stol_test_a_case_checks_how_a_record_rests() -> TestResult {
+    let folder = Folder::named("rests")?;
+    folder.write("issues/issues.stol.json", ISSUES)?;
+    for (name, rests) in [
+        ("a", Some("returned")),
+        ("b", Some("finished")),
+        ("c", None),
+    ] {
+        let case = refused(rests).to_string();
+        folder.write(&format!("cases/issues/{name}.json"), &case)?;
+    }
+
+    let output = folder.test(&["cases/issues"])?;
+
+    let printed = text(&output.stdout);
+    assert!(
+        printed.contains(
+            "ok      issues/a: An issue refused is back with its sender.\n        \
+             i1: checking > sent-back  rests returned\n"
+        ),
+        "{printed}"
+    );
+    assert!(
+        printed.contains(
+            "not ok  issues/b: An issue refused is back with its sender.\n        \
+             i1: checking > sent-back  rests returned\n        \
+             wanted i1: checking > sent-back  rests finished\n        \
+             the case wants the record i1 to rest `finished`, and the state `sent-back` says \
+             `returned`\n"
+        ),
+        "{printed}"
+    );
+    assert!(
+        printed.contains(
+            "ok      issues/c: An issue refused is back with its sender.\n        \
+             i1: checking > sent-back  rests returned\n"
+        ),
+        "{printed}"
+    );
+    assert!(printed.ends_with("2 passed, 1 failed\n"), "{printed}");
+    assert_eq!(output.status.code(), Some(1));
+
+    let output = folder.test(&["--json", "cases/issues/b.json"])?;
+    let said: Value = serde_json::from_slice(&output.stdout)?;
+    let record = &said["cases"][0]["records"]["i1"];
+    assert_eq!(record["rests"], json!("returned"));
+    assert_eq!(
+        record["wanted"],
+        json!({ "trace": ["checking", "sent-back"], "rests": "finished" })
+    );
+    assert_eq!(
+        said["cases"][0]["failures"],
+        json!([
+            "the case wants the record i1 to rest `finished`, and the state `sent-back` says \
+             `returned`"
+        ])
+    );
+    Ok(())
+}
+
+/// **`STOL-test`** / **`STOL-rests`.** A record whose last state says no
+/// `rests` matches no kind (decision 0048, point 14): a case that names one
+/// fails, in words that say the state says none; and so does a case for a
+/// record that was never held.
+#[test]
+fn stol_test_a_state_that_says_no_rests_matches_no_kind() -> TestResult {
+    let mut rested = nudged_once();
+    rested["expect"]["r1"]["rests"] = json!("finished");
+    let mut never = nudged_once();
+    never["expect"]["r2"] = json!({ "trace": [], "rests": "failed" });
+    let folder = Folder::waits("no-rests", &[("a", rested), ("b", never)])?;
+
+    let output = folder.test(&["cases"])?;
+
+    let printed = text(&output.stdout);
+    assert!(
+        printed.contains(
+            "not ok  waits/a: A record not paid within the hour is nudged.\n        \
+             r1: waiting > +1h > nudging > sorting > nudged\n        \
+             wanted r1: waiting > nudging > sorting > nudged  holding {\"nudges\":1}  rests \
+             finished\n        \
+             the case wants the record r1 to rest `finished`, and the state `nudged` says no \
+             `rests`\n"
+        ),
+        "{printed}"
+    );
+    assert!(
+        printed.contains(
+            "        wanted r2:   rests failed\n        \
+             the case wants the record r2 to rest `failed`, and it was never held\n"
+        ),
+        "{printed}"
+    );
+    assert!(printed.ends_with("0 passed, 2 failed\n"), "{printed}");
+    assert_eq!(output.status.code(), Some(1));
+    Ok(())
+}
+
+/// **`STOL-test`** / **`STOL-rests`.** A word under a case's `rests` that
+/// is not one of the four is refused as the case is read, as a key it does
+/// not know is: the words list the four, and the status is 2.
+#[test]
+fn stol_test_a_rests_outside_the_four_is_refused() -> TestResult {
+    let folder = Folder::named("rests-word")?;
+    folder.write("issues/issues.stol.json", ISSUES)?;
+    let case = refused(Some("done")).to_string();
+    folder.write("cases/issues/a.json", &case)?;
+
+    let output = folder.test(&["cases/issues"])?;
+
+    let said = text(&output.stderr);
+    assert!(
+        said.contains(
+            "cases/issues/a.json: `rests` is `done`: a state's `rests` is one of `finished`, \
+             `failed`, `returned` and `forwarded`"
+        ),
+        "{said}"
+    );
+    assert!(
+        text(&output.stdout).ends_with("0 passed, 0 failed\n"),
+        "{}",
+        text(&output.stdout)
+    );
+    assert_eq!(output.status.code(), Some(2));
+    Ok(())
+}
+
+/// **`STOL-test`.** `--json` is as it was for a case that writes no
+/// `rests`, on a weave that says none: nothing in the object names it.
+#[test]
+fn stol_test_json_names_no_rests_where_none_is_written() -> TestResult {
+    let folder = Folder::waits("json-no-rests", &[("a", nudged_once())])?;
+
+    let output = folder.test(&["--json", "cases"])?;
+
+    assert!(
+        !text(&output.stdout).contains("rests"),
+        "{}",
+        text(&output.stdout)
+    );
+    assert_eq!(output.status.code(), Some(0));
+    Ok(())
+}

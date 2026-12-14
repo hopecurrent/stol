@@ -202,6 +202,16 @@ it:
 - `stol graph <weave>` draws every state and every way out, as Mermaid, or
   with `--format dot` or `--format svg`. A state that says `rests` is
   drawn with its kind under its name; `why` is not drawn.
+- `stol test <cases>…` runs a weave's cases with no command run and no
+  wait. A case is one JSON file: the records posted, how each command
+  ends, and for each record's `id` where it must go, under `expect`: its
+  `trace`, the states it entered in order, and, when written, the fields
+  it holds (`record`), the names said for it (`said`) and how it rests
+  (`rests`), as in `"expect": { "i1": { "trace": ["checking", "sent-back"],
+  "rests": "returned" } }`. `rests` is one of the four words, and is
+  compared with the `rests` of the state the trace ends in: a record whose
+  last state says no `rests` matches no kind. Each record's line says how
+  it rests after its trace, `checking > sent-back  rests returned`.
 - `stol lsp` is a language server: an editor gets the faults as a weave is
   typed, goes to a state, renames one, and shows on hover what it does.
 

@@ -19,7 +19,7 @@ use stol_engine::define::{Weave, write_duration};
 use stol_engine::record::Held;
 use stol_engine::step::Reason;
 use stol_engine::store::MemoryStore;
-use stol_engine::{Line, Started};
+use stol_engine::{Line, Rests, Started};
 use stol_host::event::{Kind, LOG_KEEP};
 use stol_host::host::{End, Host, Told, placed, reasons};
 use stol_host::request::Request;
@@ -106,10 +106,14 @@ pub(super) struct Wanted {
     /// The names that must have been said for it, in order.
     #[serde(skip_serializing_if = "Option::is_none")]
     said: Option<Vec<String>>,
+    /// How it must rest: one of the four words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rests: Option<&'static str>,
 }
 
 impl Wanted {
-    /// As one line: the trace, then the fields, then what was said.
+    /// As one line: the trace, then the fields, then what was said, then
+    /// how it must rest.
     pub fn shown(&self) -> String {
         let mut shown = self.trace.join(" > ");
         if let Some(record) = &self.record {
@@ -118,8 +122,17 @@ impl Wanted {
         if let Some(said) = &self.said {
             shown.push_str(&saying(said));
         }
+        if let Some(rests) = self.rests {
+            shown.push_str(&resting(rests));
+        }
         shown
     }
+}
+
+/// How a record rests, as a line shows it after its trace and what was
+/// said: `  rests returned`.
+fn resting(rests: &str) -> String {
+    format!("  rests {rests}")
 }
 
 /// What was said for a record, as a line shows it after its trace:
@@ -149,6 +162,10 @@ pub(super) struct Record {
     /// The names said for it, in order (decision 0046, point 15).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     said: Vec<String>,
+    /// How it rests: the `rests` of the state its trace ends in, when
+    /// that state says one (decision 0048, point 14).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rests: Option<&'static str>,
     /// What the case wanted, when that is not what happened.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wanted: Option<Wanted>,
@@ -161,7 +178,9 @@ fn nothing_waited(waited: &[Option<String>]) -> bool {
 
 impl Record {
     /// Its trace as one line, `a > b > c`: `+1h` where that long passed
-    /// before the next state, and `(gone)` after the last when it is gone.
+    /// before the next state, and `(gone)` after the last when it is gone;
+    /// then what was said for it, and how it rests when its last state
+    /// says.
     pub fn shown(&self) -> String {
         if self.trace.is_empty() {
             return "(never held)".to_string();
@@ -177,12 +196,35 @@ impl Record {
         } else {
             saying(&self.said)
         };
-        format!("{}{gone}{said}", shown.join(" > "))
+        let rests = self.rests.map(resting).unwrap_or_default();
+        format!("{}{gone}{said}{rests}", shown.join(" > "))
     }
 
-    /// `held` as it ended, with the names `said` for it, beside what
-    /// `expect` says of it.
-    fn of(held: Option<(&Held<Value>, bool)>, said: Vec<String>, expect: &Expect) -> Self {
+    /// Why the record `id` does not rest as `expect` says, in words: what
+    /// the case wants, and what the state its trace ends in says, or that
+    /// it says none. None when the case names no `rests`, or the record
+    /// rests so.
+    fn rests_otherwise(&self, id: &str, expect: &Expect) -> Option<String> {
+        let wanted = expect.rests?.word();
+        let says = match (self.trace.last(), self.rests) {
+            (_, Some(rests)) if rests == wanted => return None,
+            (Some(state), Some(rests)) => format!("the state `{state}` says `{rests}`"),
+            (Some(state), None) => format!("the state `{state}` says no `rests`"),
+            (None, _) => "it was never held".to_string(),
+        };
+        Some(format!(
+            "the case wants the record {id} to rest `{wanted}`, and {says}"
+        ))
+    }
+
+    /// `held` as it ended in `weave`, with the names `said` for it, beside
+    /// what `expect` says of it.
+    fn of(
+        weave: &Weave,
+        held: Option<(&Held<Value>, bool)>,
+        said: Vec<String>,
+        expect: &Expect,
+    ) -> Self {
         let log = held.map_or(&[][..], |(held, _)| &held.log);
         let before = std::iter::once(None).chain(log.iter().map(Some));
         let waited = log.iter().zip(before).map(|(entry, before)| {
@@ -190,7 +232,9 @@ impl Record {
             let passed = Duration::from_millis(entry.at.saturating_sub(since));
             Some(write_duration(passed))
         });
+        let last = log.last().and_then(|entry| weave.rests_of(&entry.to));
         let mut record = Self {
+            rests: last.map(Rests::word),
             trace: log.iter().map(|entry| entry.to.clone()).collect(),
             waited: waited.collect(),
             gone: held.is_some_and(|(_, gone)| gone),
@@ -207,11 +251,14 @@ impl Record {
             })
         });
         let said = expect.said.as_ref().is_none_or(|said| *said == record.said);
-        if record.trace != expect.trace || !holds || !said {
+        let wanted = expect.rests.map(Rests::word);
+        let rests = wanted.is_none_or(|wanted| record.rests == Some(wanted));
+        if record.trace != expect.trace || !holds || !said || !rests {
             record.wanted = Some(Wanted {
                 trace: expect.trace.clone(),
                 record: expect.record.clone(),
                 said: expect.said.clone(),
+                rests: wanted,
             });
         }
         record
@@ -428,14 +475,17 @@ pub(super) fn run(weave: &Weave, name: &str, text: &str, case: &Case) -> Result<
         let held = place.held.iter().map(|held| (held, false));
         held.chain(place.gone.iter().map(|gone| (gone, true)))
     };
-    let records = case.expect.iter().map(|(id, expect)| {
+    let mut failures = place.failures.clone();
+    let mut records = BTreeMap::new();
+    for (id, expect) in &case.expect {
         let held = ended().find(|(held, _)| case::id(&held.record).as_ref() == Some(id));
         let said = held
             .and_then(|(held, _)| place.said.get(&held.id).cloned())
             .unwrap_or_default();
-        (id.clone(), Record::of(held, said, expect))
-    });
-    let records = records.collect();
+        let record = Record::of(weave, held, said, expect);
+        failures.extend(record.rests_otherwise(id, expect));
+        records.insert(id.clone(), record);
+    }
     let mut taken = BTreeSet::new();
     for (held, _) in ended() {
         for entry in &held.log {
@@ -450,7 +500,7 @@ pub(super) fn run(weave: &Weave, name: &str, text: &str, case: &Case) -> Result<
     }
     Ok(Ran {
         records,
-        failures: place.failures,
+        failures,
         taken,
     })
 }
