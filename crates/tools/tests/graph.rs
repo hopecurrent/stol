@@ -3,7 +3,8 @@
 //! back, to be read by a person, every state and every way out.
 //!
 //! No spec id names the drawing yet; each test names the decision and the
-//! item. The drawing is made in `stol-tools`, as a function of the weave,
+//! item, but for how a state rests, which is **`STOL-rests`** (decision
+//! 0048, point 13). The drawing is made in `stol-tools`, as a function of the weave,
 //! with no IO, so every caller draws the same thing. The drawings of whole
 //! weaves are kept as fixtures: the design loop's weave, as the owner was
 //! shown it on 2026-12-11 and rewritten for weavecode version 0.1, and the dev
@@ -14,6 +15,7 @@
 use std::error::Error;
 
 use stol_core::{Expr, Op};
+use stol_engine::Rests;
 use stol_engine::construct::ConstructionError;
 use stol_engine::define::Weave;
 use stol_tools::graph::{Drawing, mermaid};
@@ -610,5 +612,172 @@ fn graph_0026_24_17_says_a_value_on_the_left_as_itself() -> TestResult {
         .into();
     let drawing = mermaid(&weave).map_err(|faults| format!("{faults:?}"))?;
     assert!(drawing.contains("    a --> b: 1 is x\n"), "{drawing}");
+    Ok(())
+}
+
+/// The weave of decision 0048, point 5: `sent-back` rests returned and has
+/// a way out, `ready` rests finished, `broken` rests failed, and `checking`
+/// says no `rests`. Each state and the weave say a `why`.
+const RESTING: &str = r#"{
+  "weavecode": 0.1,
+  "why": "An issue is checked, and comes back refused or goes on as work.",
+  "start": "checking",
+  "state": {
+    "checking": {
+      "why": "The free checks: words, fields, size.",
+      "take": "mechanical",
+      "move": [
+        { "completed": "sent-back", "when": { "eq": ["result", "refused"] } },
+        { "completed": "ready" },
+        { "failed": "broken" }
+      ]
+    },
+    "sent-back": {
+      "why": "Refused, with the reasons; it goes on when the sender says more.",
+      "rests": "returned",
+      "move": [{ "go": "checking", "when": { "eq": ["said-more", true] } }]
+    },
+    "ready":  { "why": "Fit to be worked.", "rests": "finished" },
+    "broken": { "why": "A check could not run.", "rests": "failed" }
+  }
+}"#;
+
+/// **`STOL-rests`**, decision 0048, point 13: the decision's weave is drawn
+/// as Mermaid exactly so: each state that says `rests` with its kind under
+/// its name, where a command is said, `sent-back` with its way out still,
+/// and no `why` anywhere.
+#[test]
+fn stol_rests_mermaid_says_the_kind_under_the_name() -> TestResult {
+    let expected = format!(
+        "{HEAD}    state \"sent-back\" as sent_back
+    checking : take mechanical
+    ready : finished
+    sent_back : returned
+    broken : failed
+    [*] --> checking
+    checking --> ready
+    checking --> sent_back: refused
+    checking --> broken: failed
+    sent_back --> checking: said-more
+    ready --> [*]
+    broken --> [*]
+"
+    );
+    assert_eq!(drawn(RESTING)?, expected);
+    Ok(())
+}
+
+/// **`STOL-rests`**, decision 0048, point 13: the decision's weave is drawn
+/// as DOT exactly so: the kind is the second line of its state's label, and
+/// the SVG is made from this.
+#[test]
+fn stol_rests_dot_says_the_kind_under_the_name() -> TestResult {
+    let weave = Weave::from_json(RESTING)?;
+    let drawing = Drawing::of(&weave).map_err(|faults| format!("{faults:?}"))?;
+    let expected = "\
+digraph {
+    rankdir=TB;
+    node [shape=box, style=\"rounded,filled\", fillcolor=\"white\"];
+    start [shape=point, label=\"\", fillcolor=\"black\"];
+    end [shape=doublecircle, label=\"\"];
+    s0 [label=\"checking\\ntake mechanical\"];
+    s1 [label=\"ready\\nfinished\"];
+    s2 [label=\"sent-back\\nreturned\"];
+    s3 [label=\"broken\\nfailed\"];
+    start -> s0;
+    s0 -> s1 [weight=10];
+    s0 -> s2 [label=\"refused\"];
+    s0 -> s3 [label=\"failed\"];
+    s2 -> s0 [label=\"said-more\"];
+    s1 -> end;
+    s3 -> end;
+}
+";
+    assert_eq!(drawing.dot(), expected);
+    Ok(())
+}
+
+/// **`STOL-rests`**, decision 0048, point 13: the drawing holds each
+/// state's kind of rest, `None` for a state that says none, and each of the
+/// four kinds is drawn as its word in both forms.
+#[test]
+fn stol_rests_each_kind_is_drawn_as_its_word() -> TestResult {
+    let weave = Weave::from_json(RESTING)?;
+    let drawing = Drawing::of(&weave).map_err(|faults| format!("{faults:?}"))?;
+    let kinds: Vec<(&str, Option<Rests>)> = drawing
+        .states
+        .iter()
+        .map(|state| (state.name.as_str(), state.rests))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("checking", None),
+            ("ready", Some(Rests::Finished)),
+            ("sent-back", Some(Rests::Returned)),
+            ("broken", Some(Rests::Failed)),
+        ]
+    );
+    for kind in Rests::ALL {
+        let word = kind.word();
+        let weave = format!(
+            r#"{{ "weavecode": 0.1, "start": "a", "state": {{
+              "a": {{ "move": [{{ "go": "b" }}] }}, "b": {{ "rests": "{word}" }}
+            }} }}"#
+        );
+        let weave = Weave::from_json(&weave)?;
+        let drawing = Drawing::of(&weave).map_err(|faults| format!("{faults:?}"))?;
+        assert_eq!(
+            drawing.mermaid(),
+            format!("{HEAD}    b : {word}\n    [*] --> a\n    a --> b\n    b --> [*]\n")
+        );
+        assert!(
+            drawing
+                .dot()
+                .contains(&format!("    s1 [label=\"b\\n{word}\"];\n")),
+            "{}",
+            drawing.dot()
+        );
+    }
+    Ok(())
+}
+
+/// **`STOL-rests`**, decision 0048, point 13: a weave that says no `rests`
+/// is drawn as the same weave was before the key was, and a `why` changes
+/// no drawing: the decision's weave with each `rests` taken out is drawn
+/// with no kind, in both forms.
+#[test]
+fn stol_rests_a_state_that_says_none_is_drawn_as_before() -> TestResult {
+    let mut bare: serde_json::Value = serde_json::from_str(RESTING)?;
+    let states = bare
+        .get_mut("state")
+        .and_then(serde_json::Value::as_object_mut)
+        .ok_or("no states")?;
+    for state in states.values_mut() {
+        if let Some(state) = state.as_object_mut() {
+            state.remove("rests");
+            state.remove("why");
+        }
+    }
+    let weave = Weave::from_json(&bare.to_string())?;
+    let drawing = Drawing::of(&weave).map_err(|faults| format!("{faults:?}"))?;
+    assert!(drawing.states.iter().all(|state| state.rests.is_none()));
+    let expected = format!(
+        "{HEAD}    state \"sent-back\" as sent_back
+    checking : take mechanical
+    [*] --> checking
+    checking --> ready
+    checking --> sent_back: refused
+    checking --> broken: failed
+    sent_back --> checking: said-more
+    ready --> [*]
+    broken --> [*]
+"
+    );
+    assert_eq!(drawing.mermaid(), expected);
+    let dot = drawing.dot();
+    assert!(dot.contains(" [label=\"ready\"];\n"), "{dot}");
+    assert!(dot.contains(" [label=\"sent-back\"];\n"), "{dot}");
+    assert!(dot.contains(" [label=\"broken\"];\n"), "{dot}");
     Ok(())
 }
