@@ -8,6 +8,9 @@ the steps." Rewritten late the same day for the first release candidate,
 
 - The candidate's decision: `design/decisions/0040-the-first-release-candidate.md`.
 - The candidate's notes: `design/releases/v0.1.0-rc.1.md`.
+- From the second candidate a release carries the built binary: decision
+  0049, and "From `v0.1.0-rc.2`" below, written 2026-12-14. What is above
+  that section is as written for the first candidate.
 - The draft notes of the release itself: `design/releases/v0.1.0.md`.
 
 ## What the owner has said
@@ -110,6 +113,84 @@ before it pushes the tag and makes the release; and change nothing with
 `--dry-run`. For the candidate the two commands above are run by the
 session that cuts it, not by the owner. Whether `scripts/release` is
 written before `v0.1.0` is its own plan item, not yet in the plan.
+
+## From `v0.1.0-rc.2`: the release carries the built binary
+
+Written 2026-12-14. Decision 0049; the owner: "if possibly pin a stol
+release for everyone to use". It replaces "Tag and notes only" above, and
+the second of the two commands: the pipeline makes the release.
+
+**What the workflow does.** `.github/workflows/release.yml` runs when a
+tag `v*` is pushed. It checks the tag out and builds `stol` with
+`cargo build --release --locked --bin stol`, with the toolchain
+`rust-toolchain.toml` names and symbols stripped, once for each of:
+
+| asset | built on |
+|---|---|
+| `stol-<tag>-x86_64-unknown-linux-musl.tar.gz` | GitHub's `ubuntu-24.04` |
+| `stol-<tag>-aarch64-unknown-linux-musl.tar.gz` | GitHub's `ubuntu-24.04-arm` |
+| `stol-<tag>-aarch64-apple-darwin.tar.gz` | GitHub's `macos-15` |
+
+Each holds one file, `stol`. Linux is built for musl, libc linked in, so
+the file runs in any image of its architecture. The build is told the
+tag's commit in `STOL_COMMIT`, and each job runs what it built before it
+is packed: `stol --version` must end in `+` and twelve characters of that
+commit (`STOL-version`), `stol check` must pass the dev example, and a
+Linux binary must be static. Then one job, the only one that may write,
+writes `SHA256SUMS` over the three, makes the tag's GitHub release from
+`design/releases/<tag>.md` when there is none, a pre-release when the tag
+has `-rc`, and attaches the four files. It uses the default token and no
+other secret. A pull request that changes the workflow's file runs the
+builds and attaches nothing.
+
+**The steps of a release**, run by the session that cuts it, not by the
+owner:
+
+1. The notes, `design/releases/<tag>.md`, land on `main` by pull
+   request.
+2. `git log origin/main` names the commit, and
+   `gh run list --repo hopecurrent/stol --branch main --limit 1` shows
+   its check green.
+3. From a checkout of `main` at that commit with nothing changed:
+
+   ```sh
+   git tag -a v0.1.0-rc.2 -m "stol 0.1.0-rc.2" && git push origin v0.1.0-rc.2
+   ```
+
+4. `gh run watch` on the `release` run the push started, then
+   `gh release view v0.1.0-rc.2 --repo hopecurrent/stol --json assets,isPrerelease,tagName`
+   shows the three assets and `SHA256SUMS`.
+5. The notes say in their first lines that the tag is there, and at
+   which commit, in a documents pull request.
+
+**To run it again for a tag**, when a run failed or the workflow was
+mended: `gh workflow run release.yml --repo hopecurrent/stol --ref main -f tag=<tag>`.
+The workflow is read from `main` and the source from the tag; the tag is
+not moved. It attaches over what is there, so the checksums of a tag
+that was built twice may differ from the first: a build is not known to
+give the same bytes twice. A tag from before `stol --version`,
+`v0.1.0-rc.1`, cannot be built by it.
+
+**How a dependant fetches and checks.** By the tag, the asset for its
+platform and `SHA256SUMS`, into an empty folder:
+
+```sh
+gh release download v0.1.0-rc.2 --repo hopecurrent/stol --pattern 'stol-v0.1.0-rc.2-aarch64-apple-darwin.tar.gz' --pattern SHA256SUMS --dir stol-release
+(cd stol-release && shasum -a 256 --check --ignore-missing SHA256SUMS && tar -xzf stol-*.tar.gz && ./stol --version)
+```
+
+On Linux `sha256sum --check --ignore-missing SHA256SUMS` is the same
+check. `stol --version` then says `stol 0.1.0+` and twelve characters of
+the commit the tag names. `SHA256SUMS` comes from the same release as
+the asset, so it shows the download is whole and no more: a dependant
+that also keeps the asset's SHA-256 beside the tag in its own repository,
+and checks against that, is told when an asset was replaced.
+
+**What it does not do.** Nothing is signed and no list of what a build
+contains is written: `git-code-signed-release` and `git-sbom`, in the
+table below, now have something to bind, and are not met. No image is
+published. macOS on x86_64 and Windows are not built. `scripts/release`
+is still not written.
 
 ## After the tag
 
