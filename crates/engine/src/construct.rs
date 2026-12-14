@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use stol_core::{Exited, StolManifest, Transition};
 
 use crate::carry::Carry;
+use crate::define::Rests;
 use crate::failure::FailureKind;
 use crate::record::Defined;
 
@@ -588,6 +589,15 @@ pub enum ConstructionError {
         /// The name it says.
         say: String,
     },
+    /// **`STOL-rests`.** A state says `rests` and has a call. A record in a
+    /// state with a call is not at rest: its call runs, and how it ends
+    /// takes the record on (decision 0048, point 8).
+    RestsBesideCall {
+        /// The state that says both.
+        state: String,
+        /// The kind of rest it says.
+        rests: Rests,
+    },
 }
 
 impl ConstructionError {
@@ -653,6 +663,11 @@ impl fmt::Display for ConstructionError {
             Self::UnknownSay { state, to, say, .. } => write!(
                 f,
                 "state {state:?}: the way out to {to:?} says {say:?}, which `says` does not define; define it at the top, as in \"says\": {{ {say:?}: [] }}"
+            ),
+            Self::RestsBesideCall { state, rests } => write!(
+                f,
+                "state {state:?} says `rests` (`{}`) and has a call: a record in a state with a call is not at rest; write `rests` on the state the call's way out goes to",
+                rests.word()
             ),
         }
     }

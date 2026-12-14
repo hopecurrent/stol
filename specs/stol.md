@@ -44,8 +44,7 @@
 > is a **call**, once a leaf. `STOL-leaf` keeps its id, as tests cite it.
 >
 > 2026-12-14: §2.10 for decision 0048 (item 37.1): `STOL-words` has `why`
-> and `rests`; `STOL-why` and `STOL-rests` are new. Until item 37.3 is on
-> `main`, `STOL-why` and `STOL-rests` are ids no test names.
+> and `rests`; `STOL-why` and `STOL-rests` are new.
 
 A stol is a mechanical gate: it consumes records, checks them against a
 declared set of rules, and produces records that become input for other stols.
@@ -428,8 +427,9 @@ and the host MUST NOT be told which record the command is for.
 **`STOL-words`.** The language MUST have these words and no other: `start`;
 `state`, `move`, `go`, `when`, `otherwise`, `after`; `run`, `take`, `query`,
 `completed`, `failed`; `field`, a comparison (`eq`, `ne`, `lt`, `le`, `gt`,
-`ge`), `all`, `any`, `not`; `says`, `say`; `why`, `rests`
-(decision 0048). It MUST be written as
+`ge`), `all`, `any`, `not`; `says`, `say`. `why` and `rests` are no
+words of it: they are keys a weave MAY say that decide nothing, read
+beside `weavecode` (decision 0048). It MUST be written as
 JSON (decision 0020). `event` MUST be refused where it is written, at the
 top or on a way out, in words that say to write `says` or `say`
 (decision 0046). A weave MUST say its weavecode version at its top,
