@@ -1210,6 +1210,38 @@ release has carried the warning. Waiting until a record reaches a state
 (29.6); `scripts/deploy` calling the verbs; an MCP server over the same
 four; a skill for an agent.
 
+## 37. A state says why, and how a record rests (nine items)
+
+Decision 0048. The owner, 2026-12-14: "weave instances obviously need
+more self-doc around the purpose of each state", of a weave's ends,
+"there's usually a begin, finish, but also error, often also just
+'returned', not an error but needs more info, or 'forwarded' like 'not
+the problem of this flow'", and of where it is written, "Into weavecode
+now". Points 5 to 16 of the decision are the writer's choice, and the
+owner may change any of them. The owner asked for the language, what is
+built on it and its tests, each cut smaller than S: 37.1 to 37.5 are the
+language, 37.6 and 37.7 what is built on it, 37.8 and 37.9 its tests.
+Each item is its own pull request and leaves `main` working.
+
+| item | what | size | state | after | waits on |
+|---|---|---|---|---|---|
+| [37.1](../design/work/37.1-why-and-rests-in-the-words.md) | The words: `STOL-why` and `STOL-rests` in the spec, **why** and **rests** in the glossary with the four kinds, a section of the weavecode guide | XS | ready | — | — |
+| [37.2](../design/work/37.2-the-engine-reads-why.md) | The engine reads and keeps `why` at the top of a weave and on a state; one that is empty, over 500 bytes or holds a control character is refused where it is written. It decides nothing | XS | ready | — | — |
+| [37.3](../design/work/37.3-the-engine-reads-rests.md) | The engine reads and keeps `rests` on a state: `finished`, `failed`, `returned` or `forwarded`; any other word is refused in words that list the four. It decides nothing | XS | ready | 37.2 | — |
+| [37.4](../design/work/37.4-rests-beside-a-call-is-a-fault.md) | `rests` on a state with a call is a construction fault, `rests-beside-call`, placed by `stol check` at the key | XS | ready | 37.3 | — |
+| [37.5](../design/work/37.5-the-cue-and-the-schema-take-both.md) | `cue/weavecode.cue` and `schema/weavecode.schema.json` take both keys, with fixtures the engine reads the same way | XS | ready | 37.4 | — |
+| [37.6](../design/work/37.6-check-warns-of-a-rest-not-said.md) | `stol check` warns, `rest-not-said`, of a state with no way out that says no `rests`, in a weave that says `rests` anywhere; a weave that says it nowhere is told nothing | XS | ready | 37.3 | — |
+| [37.7](../design/work/37.7-graph-draws-how-a-state-rests.md) | `stol graph` draws a state's kind of rest under its name, in each format; a state that says none is drawn as before | XS | ready | 37.3 | — |
+| [37.8](../design/work/37.8-a-case-says-how-a-record-rests.md) | A case's `expect.<id>.rests` is checked against the `rests` of the state the record's trace ends in | XS | ready | 37.3 | — |
+| [37.9](../design/work/37.9-the-examples-say-why-and-rests.md) | The three example weaves say `why` on every state and `rests` on every state a record rests in; no record moves otherwise | XS | ready | 37.5 | — |
+
+**Not in these items.** A `why` on a way out; `why` and `rests` in an
+event or in what `GET /records` gives; `stol dash` and `stol lsp`
+showing them; where a forwarded record goes; a `rests` the stol acts
+on. **Not in this repository.** The design loop weave's repository and
+`hopecurrent/refine` write `why` and `rests` once their pin is past
+37.5; thread-flow reads both from `GET /weave`.
+
 ## Dependency graph
 
 ```
@@ -1275,6 +1307,9 @@ four; a skill for an agent.
 35.1 → 35.2 → 35.3 → 35.4
 
 33.1 → 36.1 → 36.2
+
+37.2 → 37.3 → 37.4 → 37.5 → 37.9      37.1 (anytime)
+37.3 → 37.6, 37.7, 37.8
 ```
 
 **Parallel lanes.** §2 and §3 share no files: two workers can run them at once.
