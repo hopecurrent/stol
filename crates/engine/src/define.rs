@@ -154,6 +154,12 @@
 //!   other is an error that says which. It is read and kept, and decides
 //!   nothing. [`Weave::why`] and [`Weave::why_of`] read them; no Rust call
 //!   writes one.
+//! - `rests`, on a state, says that a record held in the state has come to
+//!   rest there, and which kind of rest it is (decision 0048): one of
+//!   `finished`, `failed`, `returned` and `forwarded`, a [`Rests`], and any
+//!   other word is an error that lists the four. It is read and kept, and
+//!   decides nothing. [`Weave::rests_of`] reads it; no Rust call writes
+//!   one.
 //! - The document names no stol: `"loom"` is an error that says the host
 //!   names it.
 //! - A key the document does not know is an error, as is a way out with two
@@ -307,6 +313,43 @@ impl WayOut {
     }
 }
 
+/// **`STOL-rests`.** How a record held in a state rests there, as the
+/// state's `rests` says: one of four kinds, and no other (decision 0048,
+/// point 6). It decides nothing: a record moves as the ways out say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rests {
+    /// The weave did what it is for.
+    Finished,
+    /// Something went wrong, and the weave could not.
+    Failed,
+    /// The record is back with whoever sent it, who is asked for more; not
+    /// an error.
+    Returned,
+    /// The record is not this weave's to do, and belongs elsewhere.
+    Forwarded,
+}
+
+impl Rests {
+    /// The four kinds, in the order decision 0048 lists them.
+    pub const ALL: [Self; 4] = [
+        Self::Finished,
+        Self::Failed,
+        Self::Returned,
+        Self::Forwarded,
+    ];
+
+    /// The word a weave writes this kind as, under `rests`.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Finished => "finished",
+            Self::Failed => "failed",
+            Self::Returned => "returned",
+            Self::Forwarded => "forwarded",
+        }
+    }
+}
+
 /// A stol's weave, being written: its start, its states and the ways
 /// out of each.
 ///
@@ -331,6 +374,9 @@ pub struct Weave {
     /// **`STOL-why`.** What each state that says a `why` is for, by the
     /// state's name (decision 0048, point 5).
     whys: BTreeMap<String, String>,
+    /// **`STOL-rests`.** How a record held in each state that says `rests`
+    /// rests there, by the state's name (decision 0048, point 5).
+    rests: BTreeMap<String, Rests>,
 }
 
 impl Weave {
@@ -411,6 +457,14 @@ impl Weave {
     #[must_use]
     pub fn why_of(&self, state: &str) -> Option<&str> {
         self.whys.get(state).map(String::as_str)
+    }
+
+    /// **`STOL-rests`.** How a record held in `state` rests there, as the
+    /// state's `rests` says; `None` when it says none. Kept to be read, as
+    /// [`Weave::why`] is: no way out is chosen by it.
+    #[must_use]
+    pub fn rests_of(&self, state: &str) -> Option<Rests> {
+        self.rests.get(state).copied()
     }
 
     /// The way out written last says `name` when it is taken.
