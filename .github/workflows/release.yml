@@ -1,0 +1,150 @@
+# Builds the `stol` binary for a release tag and attaches it to the tag's
+# GitHub release, with one SHA256SUMS over every asset (design/release.md).
+#
+#   a tag `v*` is pushed          build, then attach to that tag's release
+#   run by hand, with `tag`       the same, for a tag that already exists:
+#                                 the workflow is read from the branch it is
+#                                 run on, the source from the tag
+#   a pull request that changes   build only, so a change to this file is
+#   this file                     proven before it is merged; nothing is
+#                                 attached
+#
+# The toolchain is the one rust-toolchain.toml names: rustup, which every
+# runner has, installs it the first time it is asked. Nothing is cached: a
+# release is built from nothing.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The tag to build and attach to, as v0.1.0-rc.2. It must exist.'
+        required: true
+        type: string
+  pull_request:
+    paths: ['.github/workflows/release.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The tag, or `pull-request` when a pull request only proves the build.
+  TAG: ${{ inputs.tag || (github.event_name == 'push' && github.ref_name) || 'pull-request' }}
+
+jobs:
+  build:
+    name: build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # Linux is built for musl: libc is linked in, so the one file runs
+          # on any Linux of its architecture, in any image.
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+          - target: aarch64-apple-darwin
+            runner: macos-15
+    steps:
+      - name: The tag is a release tag
+        if: github.event_name != 'pull_request'
+        run: |
+          if ! printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$'; then
+            echo "release: \"$TAG\" is not a release tag, as v0.1.0 or v0.1.0-rc.2" >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.sha || format('refs/tags/{0}', env.TAG) }}
+      - name: The commit the build says, and the target
+        run: |
+          echo "STOL_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          rustup toolchain install
+          rustup target add "${{ matrix.target }}"
+      - name: musl's compiler, for the C a dependency builds
+        if: endsWith(matrix.target, '-linux-musl')
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends musl-tools
+      - name: Build
+        env:
+          RUSTFLAGS: -C strip=symbols
+        run: cargo build --release --locked --bin stol --target "${{ matrix.target }}"
+      - name: The binary says its build, and a Linux one is static
+        run: |
+          binary="target/${{ matrix.target }}/release/stol"
+          said="$("$binary" --version)"
+          echo "$said"
+          commit="$(printf '%s' "$STOL_COMMIT" | cut -c1-12)"
+          case "$said" in
+            "stol "*"+$commit") ;;
+            *) echo "release: stol --version does not end in +$commit" >&2; exit 1 ;;
+          esac
+          "$binary" check examples/weaves/dev.stol.json
+          case "${{ matrix.target }}" in
+            *-linux-musl)
+              file "$binary"
+              file "$binary" | grep -Eq 'statically linked|static-pie linked'
+              ;;
+          esac
+      - name: Pack
+        run: |
+          asset="stol-$TAG-${{ matrix.target }}.tar.gz"
+          tar -czf "$asset" -C "target/${{ matrix.target }}/release" stol
+          echo "ASSET=$asset" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ env.ASSET }}
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: attach to the release
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: One SHA256SUMS over every asset
+        working-directory: dist
+        run: |
+          sha256sum stol-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+      - name: The release is there, made from its notes when it is not
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            notes="design/releases/$TAG.md"
+            if [ ! -f "$notes" ]; then
+              echo "release: no release $TAG and no $notes to make it from" >&2
+              exit 1
+            fi
+            case "$TAG" in
+              *-rc*) candidate=--prerelease ;;
+              *) candidate= ;;
+            esac
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag $candidate \
+              --title "stol ${TAG#v}" --notes-file "$notes"
+          fi
+      - name: Attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber dist/stol-*.tar.gz dist/SHA256SUMS

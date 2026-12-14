@@ -547,6 +547,16 @@ not or a weave has faults, which are printed as `stol check` prints them
 and whose cases are not run, and 2 when a case or a weave could not be
 read.
 
+**`STOL-version`.** `stol --version`, and `stol -V`, MUST print one line
+on standard output, `stol`, a space and the build, and exit 0, serving
+nothing and reading no file. The build is the workspace's version, as
+`Cargo.toml` says it, and, when the build was told its commit, `+` and
+the commit's first twelve characters, as semver writes build metadata:
+`stol 0.1.0+1a2b3c4d5e6f`; with no commit told, the version alone, `stol
+0.1.0`. It is what the health reply says in `releaseId`. The build reads
+the commit from `STOL_COMMIT`, then `GITHUB_SHA`, then
+`WORKERS_CI_COMMIT_SHA`, the first that is set.
+
 **`STOL-rest-not-said`.** In a weave where any state says `rests`
 (`STOL-rests`), `stol check` MUST warn of each state written under `state`
 that has no way out and says no `rests`: code `rest-not-said`, placed at
