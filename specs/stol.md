@@ -42,6 +42,10 @@
 >
 > 2026-12-12: §1 and §2.7 for decision 0046 (item 35.3): what a state runs
 > is a **call**, once a leaf. `STOL-leaf` keeps its id, as tests cite it.
+>
+> 2026-12-14: §2.10 for decision 0048 (item 37.1): `STOL-words` has `why`
+> and `rests`; `STOL-why` and `STOL-rests` are new. Until item 37.3 is on
+> `main`, `STOL-why` and `STOL-rests` are ids no test names.
 
 A stol is a mechanical gate: it consumes records, checks them against a
 declared set of rules, and produces records that become input for other stols.
@@ -424,7 +428,8 @@ and the host MUST NOT be told which record the command is for.
 **`STOL-words`.** The language MUST have these words and no other: `start`;
 `state`, `move`, `go`, `when`, `otherwise`, `after`; `run`, `take`, `query`,
 `completed`, `failed`; `field`, a comparison (`eq`, `ne`, `lt`, `le`, `gt`,
-`ge`), `all`, `any`, `not`; `says`, `say`. It MUST be written as
+`ge`), `all`, `any`, `not`; `says`, `say`; `why`, `rests`
+(decision 0048). It MUST be written as
 JSON (decision 0020). `event` MUST be refused where it is written, at the
 top or on a way out, in words that say to write `says` or `say`
 (decision 0046). A weave MUST say its weavecode version at its top,
@@ -470,6 +475,27 @@ name no way out of its weave says; the words MUST name the adapter or
 the key. `stol check --host` MUST say each of these as a fault of the
 threading, in its own file, and MUST warn, at the way out, of a name a way
 out says that no adapter hears.
+
+**`STOL-why`.** A weave MAY say `why` at its top, one sentence that says
+what the weave is for, and a state MAY say `why`, one sentence that says
+what the state is for (decision 0048). A `why` MUST be one string, not
+empty, of at most 500 bytes, with no control character; one that is not
+MUST be refused where it is written. A stol MUST keep a `why` as it is
+written, and MUST NOT choose a way out by it.
+
+**`STOL-rests`.** A state MAY say `rests`: that a record held in the
+state has come to rest there, and which kind of rest it is (decision
+0048). It MUST be one of four: `finished`, the weave did what it is for;
+`failed`, something went wrong, and the weave could not; `returned`, the
+record is back with whoever sent it, who is asked for more, and that is
+not an error; `forwarded`, the record is not this weave's to do, and
+belongs elsewhere. Any other word MUST be refused where it is written, in
+words that list the four. `rests` on a state with a call, beside `run`,
+`take` or `query`, MUST be refused, a fault at the key. A state with
+`rests` MAY have ways out. `forwarded` names nowhere: a state MUST NOT
+name the weave a forwarded record goes to. A stol MUST NOT choose a way
+out by `why` or `rests`: a weave with both MUST run, event for event, as
+the same weave without them, and `STOL-state-only` stands.
 
 **`STOL-side-channel`.** A sender MAY name the state a record is placed in,
 and a record sent with no state named MUST be placed at the start. A record

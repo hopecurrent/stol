@@ -52,6 +52,7 @@ takes an issue in and checks that it follows a format:
 |---|---|
 | `weavecode` | the weavecode version, `0.1`. Required: a weave that says any other, `1` included, is refused |
 | `start` | the state a posted record is placed in. A post may name another, `POST /records?state=<state>`, and a state the weave does not have is refused |
+| `why` | one sentence that says what the weave is for. Optional |
 | `state` | the states, by name. Each may have one command and its ways out |
 | `says` | each name the weave may say, with the fields of the record it is said with: `{ "answered": ["model", "usage"] }`. `trace` names the fields every one of the stol's six events carries |
 | `$schema` | the address of the JSON Schema, for an editor; a stol does not read it |
@@ -88,6 +89,67 @@ A condition is built from `field`, `query`, `eq`, `ne`, `lt`, `le`, `gt`,
 
 A record with no way out open after its command ends is gone, and the
 host says so in one line.
+
+## What a state is for, and how a record rests
+
+A state may say two more things. `why` is one sentence that says what the
+state is for. `rests` says that a record held in the state has come to
+rest there, and which kind of rest it is:
+
+```json
+{
+  "weavecode": 0.1,
+  "why": "An issue is checked, and comes back refused or goes on as work.",
+  "start": "checking",
+  "state": {
+    "checking": {
+      "why": "The free checks: words, fields, size.",
+      "take": "mechanical",
+      "move": [
+        { "completed": "sent-back", "when": { "eq": ["result", "refused"] } },
+        { "completed": "ready" },
+        { "failed": "broken" }
+      ]
+    },
+    "sent-back": {
+      "why": "Refused, with the reasons; it goes on when the sender says more.",
+      "rests": "returned",
+      "move": [{ "go": "checking", "when": { "eq": ["said-more", true] } }]
+    },
+    "ready":  { "why": "Fit to be worked.", "rests": "finished" },
+    "broken": { "why": "A check could not run.", "rests": "failed" }
+  }
+}
+```
+
+`rests` reads as a sentence with the state before it: "sent-back rests
+returned". There are four kinds of rest, and no other:
+
+| `rests` | what it says of a record held there |
+|---|---|
+| `finished` | the weave did what it is for |
+| `failed` | something went wrong, and the weave could not |
+| `returned` | it is back with whoever sent it, who is asked for more; not an error |
+| `forwarded` | it is not this weave's to do, and belongs elsewhere |
+
+Any other word is refused where it is written, in words that list the
+four. A weave that needs a fifth says the nearest of the four and says
+the rest in `why`.
+
+Neither key decides anything. A record moves as the ways out say, and a
+weave with both runs, event for event, as the same weave without them. A
+program that asks a running stol reads both from `GET /weave`, which
+gives the weave as it was handed.
+
+- `rests` is written only on a state that runs no call: beside `run`,
+  `take` or `query` it is a fault, as a record whose call runs is not at
+  rest. A state with `rests` may have ways out, as `sent-back` has: a
+  returned record goes on when a patch opens one.
+- `forwarded` names nowhere. Whoever reads it decides where the record
+  goes, and posts it there.
+- A `why` is at most 500 bytes and holds no control character. An empty
+  one is refused: leave the key out. The weave may have one of its own,
+  at its top.
 
 ## Saying
 
