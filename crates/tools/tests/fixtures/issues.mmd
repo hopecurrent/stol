@@ -1,6 +1,8 @@
 stateDiagram-v2
     direction TB
     posted : validate
+    accepted : finished
+    rejected : returned
     [*] --> posted
     posted --> accepted
     posted --> rejected: failed

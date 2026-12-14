@@ -1,8 +1,10 @@
 {
   "weavecode": 0.1,
+  "why": "A piece of work is done by an agent, and what came back is checked.",
   "start": "queued",
   "state": {
     "queued": {
+      "why": "An agent does the piece of work.",
       "take": "work",
       "move": [
         { "completed": "checking" },
@@ -11,12 +13,22 @@
       ]
     },
     "checking": {
+      "why": "What the agent did is checked.",
       "run": "check",
       "move": [{ "completed": "done" }, { "failed": "rejected" }]
     },
-    "done": {},
-    "failed": {},
-    "abandoned": {},
-    "rejected": {}
+    "done": {
+      "why": "The work was done, and passed the check.",
+      "rests": "finished"
+    },
+    "failed": { "why": "The work could not be done.", "rests": "failed" },
+    "abandoned": {
+      "why": "The work was still not done after thirty minutes.",
+      "rests": "failed"
+    },
+    "rejected": {
+      "why": "The work was done, and did not pass the check.",
+      "rests": "failed"
+    }
   }
 }

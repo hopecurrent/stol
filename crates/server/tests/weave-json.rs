@@ -85,7 +85,7 @@ fn stol_construct_dev_weave_read_from_json_builds_an_equal_table() -> TestResult
 #[test]
 fn stol_construct_dev_document_with_a_dead_way_out_is_refused() -> TestResult {
     let document = example::json("dev")?.replace(
-        r#""done": {}"#,
+        "\"done\": {\n      \"why\": \"The work was done, and passed the check.\",\n      \"rests\": \"finished\"\n    }",
         r#""done": { "move": [{ "go": "failed" }, { "after": "1m", "go": "lost" }] }"#,
     );
 

@@ -5,6 +5,12 @@ stateDiagram-v2
     revising : take revise
     asking : query ruled
     ruling : remember
+    accepted : finished
+    declined : finished
+    returned : returned
+    spent : returned
+    broken : failed
+    remembered : finished
     [*] --> posted
     posted --> reviewing
     reviewing --> revising
