@@ -3,7 +3,10 @@
 A weave that takes an issue in and checks that it follows a format
 (decision 0025, point 10). An issue is posted to `posted`, where the
 command `validate` is run on it: it is `accepted` when it follows the
-format, and `rejected` when it does not. The format is a `title`, a string
+format, and `rejected` when it does not. An issue rests in either:
+`accepted` rests `finished`, and `rejected` rests `returned`, as the issue
+is back with whoever posted it, with every rule it breaks in its log. The
+format is a `title`, a string
 of 1 to 120 characters, a `body`, a string that is not empty, and, if it is
 there, `labels`, an array of strings. `validate` is a small sh script in
 `leaves/` that checks the issue with `jq`, says on stderr every rule it

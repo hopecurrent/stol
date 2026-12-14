@@ -148,18 +148,19 @@ fn graph_0026_24_5_draws_mermaid_unless_asked_otherwise() -> TestResult {
 /// dev example as DOT, exactly: top to bottom, the same states, edges and
 /// labels as Mermaid, the dead ends reached only by `failed` among them,
 /// the start from a point and each end to a double circle, what each state
-/// runs on the line under its name (decision 0028), and each edge of the
-/// main path with `weight=10`, so Graphviz keeps it straight.
+/// runs on the line under its name (decision 0028), how each state rests
+/// on the line under its name (decision 0048, point 13), and each edge of
+/// the main path with `weight=10`, so Graphviz keeps it straight.
 #[test]
 fn graph_0026_24_5_prints_the_dev_example_as_dot() -> TestResult {
     let expected = format!(
         "{HEAD}    \
     s0 [label=\"queued\\ntake work\"];
     s1 [label=\"checking\\ncheck\"];
-    s2 [label=\"done\"];
-    s3 [label=\"failed\"];
-    s4 [label=\"abandoned\"];
-    s5 [label=\"rejected\"];
+    s2 [label=\"done\\nfinished\"];
+    s3 [label=\"failed\\nfailed\"];
+    s4 [label=\"abandoned\\nfailed\"];
+    s5 [label=\"rejected\\nfailed\"];
     start -> s0;
     s0 -> s1 [weight=10];
     s1 -> s2 [weight=10];

@@ -1,15 +1,20 @@
 {
   "weavecode": 0.1,
+  "why": "An issue is checked against the format, and is accepted or rejected.",
   "start": "posted",
   "state": {
     "posted": {
+      "why": "The issue is checked against the format.",
       "run": "validate",
       "move": [
         { "completed": "accepted" },
         { "failed": "rejected" }
       ]
     },
-    "accepted": {},
-    "rejected": {}
+    "accepted": { "why": "The issue follows the format.", "rests": "finished" },
+    "rejected": {
+      "why": "The issue does not follow the format, and its log says each rule it breaks.",
+      "rests": "returned"
+    }
   }
 }

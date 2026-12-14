@@ -2,6 +2,10 @@ stateDiagram-v2
     direction TB
     queued : take work
     checking : check
+    done : finished
+    failed : failed
+    abandoned : failed
+    rejected : failed
     [*] --> queued
     queued --> checking
     checking --> done
