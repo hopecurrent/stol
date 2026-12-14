@@ -196,7 +196,8 @@ it:
   hears that no way out says, and warns of each name said that no adapter
   hears.
 - `stol graph <weave>` draws every state and every way out, as Mermaid, or
-  with `--format dot` or `--format svg`.
+  with `--format dot` or `--format svg`. A state that says `rests` is
+  drawn with its kind under its name; `why` is not drawn.
 - `stol lsp` is a language server: an editor gets the faults as a weave is
   typed, goes to a state, renames one, and shows on hover what it does.
 
