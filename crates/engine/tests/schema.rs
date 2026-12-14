@@ -40,6 +40,10 @@ const NOT_REFUSED: &[(&str, &str)] = &[
     ),
     ("weave/bad/no-rows.json", "no state has a way out"),
     (
+        "weave/bad/rests-beside-call.json",
+        "`rests` on a state with a command",
+    ),
+    (
         "weave/bad/say-trace.json",
         "a way out says trace, which the stol says itself",
     ),
@@ -54,6 +58,16 @@ const NOT_REFUSED: &[(&str, &str)] = &[
     (
         "weave/bad/unknown-start.json",
         "a start that is no state of the stol",
+    ),
+    // A `why` of at most 500 characters and more than 500 bytes: the schema's
+    // `maxLength` counts characters, and the engine counts bytes.
+    (
+        "weave/bad/why-over-500-bytes.json",
+        "a state's `why` of 251 characters and 502 bytes",
+    ),
+    (
+        "weave/bad/why-over-500-bytes-at-the-top.json",
+        "a weave's `why` of 251 characters and 502 bytes",
     ),
     // `error()` beside two optional keys, which the generator leaves out.
     (
