@@ -14,8 +14,9 @@
 //! pass, so a fault it says is the weave's; the drawing asks it too.
 //!
 //! [`warnings`] says what the host starts a weave with but is likely a
-//! slip: a way out to a state the weave does not write under `state`, and
-//! a state only a post can reach. Each is placed and said as a fault is,
+//! slip: a way out to a state the weave does not write under `state`, a
+//! state only a post can reach, and, in a weave that says `rests`, a state
+//! with no way out that says none. Each is placed and said as a fault is,
 //! and `check` does not say it.
 //!
 //! [`namings`] reads the same weave with the same reader of positions,
@@ -31,7 +32,7 @@ use serde::Serialize;
 use serde_json::error::Category;
 
 use stol_engine::construct::{ConstructionError, Stol};
-use stol_engine::define::Weave;
+use stol_engine::define::{Rests, Weave};
 
 /// The name a weave is built under: one [`Stol::new`] takes.
 const NAME: &str = "weave";
@@ -168,20 +169,30 @@ pub fn check(text: &str) -> Vec<Fault> {
     errors
         .iter()
         .map(|error| {
-            let (at, path) = tree
-                .as_ref()
-                .and_then(|tree| about(tree, error))
-                .unwrap_or_default();
-            let (line, column) = line_and_column(text, at);
-            Fault {
-                line,
-                column,
-                path: pointer(&path),
-                code: code(error),
-                message: error.to_string(),
-            }
+            let place = tree.as_ref().and_then(|tree| about(tree, error));
+            placed(text, place, code(error), error.to_string())
         })
         .collect()
+}
+
+/// A fault of kind `code` saying `message`, at `place` in `text`: a byte
+/// offset and the keys and indices that lead there, or 1:1 with the path
+/// of the whole weave when there is none.
+fn placed(
+    text: &str,
+    place: Option<(usize, Vec<String>)>,
+    code: &'static str,
+    message: String,
+) -> Fault {
+    let (at, path) = place.unwrap_or_default();
+    let (line, column) = line_and_column(text, at);
+    Fault {
+        line,
+        column,
+        path: pointer(&path),
+        code,
+        message,
+    }
 }
 
 /// Every fault building `weave` finds, in the order the host finds them:
@@ -219,7 +230,14 @@ pub fn refused(weave: &Weave) -> Vec<ConstructionError> {
 /// names it places a record there (`STOL-side-channel`), which may be
 /// meant, or may be a way out written to the wrong state.
 ///
-/// [`check`] says neither, for the host starts such a weave.
+/// Then, only in a weave where some state says `rests`, one for each state
+/// written under `state` that has no way out and says no `rests`, code
+/// `rest-not-said`, placed at its key under `state`: a record that comes
+/// there stays, and the weave does not say which of the four kinds of rest
+/// that is (`STOL-rest-not-said`; decision 0048, point 12). A weave that
+/// says `rests` nowhere has none.
+///
+/// [`check`] says none of these, for the host starts such a weave.
 #[must_use]
 pub fn warnings(text: &str) -> Vec<Fault> {
     let Ok(weave) = Weave::from_json(text) else {
@@ -227,41 +245,40 @@ pub fn warnings(text: &str) -> Vec<Fault> {
     };
     let tree = Reader::new(text).value();
     let posted = weave.reached_only_by_a_post().into_iter().map(|state| {
-        let (at, path) = tree
-            .as_ref()
-            .and_then(|tree| state_key(tree, state))
-            .unwrap_or_default();
-        let (line, column) = line_and_column(text, at);
-        Fault {
-            line,
-            column,
-            path: pointer(&path),
-            code: "reached-only-by-a-post",
-            message: format!(
-                "state \"{state}\": it is not the start and no way out goes to it; only a post that names it, POST /records?state={state}, places a record here"
-            ),
-        }
+        let place = tree.as_ref().and_then(|tree| state_key(tree, state));
+        let message = format!(
+            "state \"{state}\": it is not the start and no way out goes to it; only a post that names it, POST /records?state={state}, places a record here"
+        );
+        placed(text, place, "reached-only-by-a-post", message)
     });
+    let states = weave.states();
+    let says_rests = states.iter().any(|state| weave.rests_of(state).is_some());
+    let [finished, failed, returned, forwarded] = Rests::ALL.map(Rests::word);
+    let unsaid = states
+        .iter()
+        .filter(|state| says_rests && weave.rests_of(state).is_none())
+        .filter(|state| weave.ways_out(state).next().is_none())
+        // Only a state written under `state`: one a way out alone names is
+        // said as `unwritten-state`, at the way out.
+        .filter_map(|state| Some((state, state_key(tree.as_ref()?, state)?)))
+        .map(|(state, place)| {
+            let message = format!(
+                "state \"{state}\": it has no way out and says no \"rests\", in a weave that says \"rests\"; say how a record held here rests: \"{finished}\", \"{failed}\", \"{returned}\" or \"{forwarded}\""
+            );
+            placed(text, Some(place), "rest-not-said", message)
+        });
     weave
         .unwritten()
         .into_iter()
         .map(|(row, from, to)| {
-            let (at, path) = tree
-                .as_ref()
-                .and_then(|tree| way_out(tree, row))
-                .unwrap_or_default();
-            let (line, column) = line_and_column(text, at);
-            Fault {
-                line,
-                column,
-                path: pointer(&path),
-                code: "unwritten-state",
-                message: format!(
-                    "state \"{from}\": the way out to \"{to}\" goes to a state the weave does not write under \"state\"; the stol makes it a state with no way out"
-                ),
-            }
+            let place = tree.as_ref().and_then(|tree| way_out(tree, row));
+            let message = format!(
+                "state \"{from}\": the way out to \"{to}\" goes to a state the weave does not write under \"state\"; the stol makes it a state with no way out"
+            );
+            placed(text, place, "unwritten-state", message)
         })
         .chain(posted)
+        .chain(unsaid)
         .collect()
 }
 
