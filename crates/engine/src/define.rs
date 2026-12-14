@@ -148,6 +148,12 @@
 //!   in at. A document names no upstream: the host binds each source and
 //!   record type to a state, or leaves it to the start. `entries` is an
 //!   error that says `start` is written in its place.
+//! - `why`, at the top and on a state, is one sentence that says what the
+//!   weave or the state is for (decision 0048): a string that is not
+//!   empty, is at most 500 bytes and holds no control character, and any
+//!   other is an error that says which. It is read and kept, and decides
+//!   nothing. [`Weave::why`] and [`Weave::why_of`] read them; no Rust call
+//!   writes one.
 //! - The document names no stol: `"loom"` is an error that says the host
 //!   names it.
 //! - A key the document does not know is an error, as is a way out with two
@@ -319,6 +325,12 @@ pub struct Weave {
     /// `says` at its top defines them; `trace` the fields of the six
     /// (decision 0046).
     says: BTreeMap<String, Vec<String>>,
+    /// **`STOL-why`.** What the weave is for, as `why` at its top says
+    /// (decision 0048, point 9).
+    why: Option<String>,
+    /// **`STOL-why`.** What each state that says a `why` is for, by the
+    /// state's name (decision 0048, point 5).
+    whys: BTreeMap<String, String>,
 }
 
 impl Weave {
@@ -384,6 +396,21 @@ impl Weave {
     #[must_use]
     pub const fn said(&self) -> &BTreeMap<String, Vec<String>> {
         &self.says
+    }
+
+    /// **`STOL-why`.** What the weave is for, as `why` at its top says;
+    /// `None` when it says none. Kept to be read: no way out is chosen by
+    /// it, and nothing a stol says carries it (decision 0048, point 7).
+    #[must_use]
+    pub fn why(&self) -> Option<&str> {
+        self.why.as_deref()
+    }
+
+    /// **`STOL-why`.** What `state` is for, as its `why` says; `None` when
+    /// it says none. Kept to be read, as [`Weave::why`] is.
+    #[must_use]
+    pub fn why_of(&self, state: &str) -> Option<&str> {
+        self.whys.get(state).map(String::as_str)
     }
 
     /// The way out written last says `name` when it is taken.

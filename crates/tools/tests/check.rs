@@ -62,7 +62,7 @@ fn check_0026_says_an_unknown_key_as_reading_does() {
     assert_eq!(
         said(weave),
         [
-            "1:40: unknown field `stat`, expected one of `weavecode`, `loom`, `start`, `says`, `event`, `entries`, `state`, `states`, `$schema`"
+            "1:40: unknown field `stat`, expected one of `weavecode`, `why`, `loom`, `start`, `says`, `event`, `entries`, `state`, `states`, `$schema`"
         ]
     );
 }
