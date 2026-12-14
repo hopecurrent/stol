@@ -38,6 +38,8 @@ import (
 	"$schema"?: string
 	// The weavecode version, required; only 0.1 is read (decision 0039, point 17).
 	weavecode!: 0.1
+	// What the weave is for, in one sentence (decision 0048, point 9).
+	why?: #Why
 	// STOL-start. The state a record that comes in is placed in.
 	start!: #Name
 	// Each name the weave may say, and the fields of the record it is said
@@ -76,6 +78,12 @@ import (
 
 	_targets: [for _, rows in _rows for w in rows {w.to}]
 
+	// Each `why` the weave says: its own, under "", and each state's.
+	_whys: {
+		if why != _|_ {"": why}
+		for s, body in state if body.why != _|_ {(s): body.why}
+	}
+
 	// Each name a way out says (decision 0046), read by #WeaveAndThreading.
 	_said: [for _, rows in _rows for w in rows if w.say != "" {w.say}]
 
@@ -87,6 +95,15 @@ import (
 		if len(_targets) == 0 {"the table has no rows: no state has a way out"},
 		for s, cmds in _cmds if len(cmds) > 1 {
 			"state \"\(s)\": `\(cmds[0])` and `\(cmds[1])`: a state has at most one command, under one of `run`, `take` and `query`"
+		},
+		// A `why` of more than 500 bytes (STOL-why). #Why counts
+		// characters, and the engine counts bytes.
+		for s, w in _whys if len(w) > 500 {
+			[if s == "" {"the weave's"}, "state \"\(s)\":"][0] + " `why` is \(len(w)) bytes: a `why` is at most 500 bytes"
+		},
+		// RestsBesideCall (decision 0048, point 8).
+		for s, cmds in _cmds if len(cmds) > 0 && state[s].rests != _|_ {
+			"state \"\(s)\" says `rests` (`\(state[s].rests)`) and has a call: a record in a state with a call is not at rest; write `rests` on the state the call's way out goes to"
 		},
 		// UnknownStart.
 		if state[start] == _|_ && !list.Contains(_targets, start) {
@@ -155,6 +172,11 @@ _verbs: ["run", "take", "query"]
 // #State is one state: at most one command, under its verb, and its ways
 // out, a list under `move`, top rung first.
 #State: close({
+	// What the state is for, in one sentence (decision 0048).
+	why?: #Why
+	// That a record held in the state has come to rest there, and which
+	// kind of rest it is. Not beside a command: `_faults` refuses that.
+	rests?: #Rests
 	// The state's command; the record is left as it was.
 	run?: #Line
 	// The state's command; the record is replaced by what it printed.
@@ -211,6 +233,16 @@ _verbs: ["run", "take", "query"]
 	// The name the stol says when this way out is taken (decision 0046).
 	say?: #SayName
 })
+
+// #Why is one sentence that says what a weave or a state is for
+// (STOL-why): not empty, with no control character, which is U+0000 to
+// U+001F and U+007F to U+009F as the engine reads one, and at most 500
+// characters. The engine's limit is 500 bytes: `_faults` in #Weave holds a
+// `why` to that, and the JSON Schema made from this file cannot.
+#Why: =~"^[^\u0000-\u001F\u007F-\u009F]+$" & strings.MaxRunes(500)
+
+// #Rests is a kind of rest (STOL-rests): the four, and no other.
+#Rests: "finished" | "failed" | "returned" | "forwarded"
 
 // #SayName is a name a weave may say (decision 0046, point 13): not empty,
 // and with no `.`, so that it is never an event's `type`.
