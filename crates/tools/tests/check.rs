@@ -508,3 +508,31 @@ fn check_0046_places_an_unknown_say_at_its_key() {
     );
     assert!(faults[1].message.contains("which the stol says itself"));
 }
+
+/// **`STOL-rests`** / decision 0048, point 8. A state that says `rests`
+/// and has a call is a fault placed at its `rests` key, code
+/// `rests-beside-call`: the code and the JSON Pointer `stol check --json`
+/// gives, as an unknown `say` is placed at a way out's `say`.
+#[test]
+fn check_0048_stol_rests_places_rests_beside_a_call_at_its_key() {
+    let weave = r#"{
+  "weavecode": 0.1,
+  "start": "checking",
+  "state": {
+    "checking": {
+      "take": "mechanical",
+      "rests": "finished",
+      "move": [{ "completed": "ready" }]
+    },
+    "ready": { "rests": "finished" }
+  }
+}"#;
+    let faults = check(weave);
+    let codes: Vec<&str> = faults.iter().map(|fault| fault.code).collect();
+    assert_eq!(codes, ["rests-beside-call"]);
+    assert_eq!(placed(weave), [(7, 7, "/state/checking/rests".to_string())]);
+    assert_eq!(
+        faults[0].message,
+        "state \"checking\" says `rests` (`finished`) and has a call: a record in a state with a call is not at rest; write `rests` on the state the call's way out goes to"
+    );
+}

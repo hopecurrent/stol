@@ -506,7 +506,9 @@ impl Weave {
     ///
     /// Every fault in the weave, not only the first: no start;
     /// then each way out written after an unconditioned one of its state,
-    /// in the order written, ways out after a command aside; then a start
+    /// in the order written, ways out after a command aside; then each way
+    /// out that says a name `says` does not define; then each state that
+    /// says `rests` beside a call (**`STOL-rests`**); then a start
     /// that is not a state the weave opens or a way out goes to. When
     /// there is any of these, the faults of the table and the commands
     /// follow them, as [`Stol::new`](crate::construct::Stol::new) says them,
@@ -698,6 +700,23 @@ impl Weave {
                     state: way.from.clone(),
                     to: way.to.clone(),
                     say: say.clone(),
+                });
+            }
+        }
+
+        // **`STOL-rests`.** A state with a call says no `rests`: a record
+        // there is not at rest. Said once for a state, in the order the
+        // calls are written.
+        for (index, command) in self.commands.iter().enumerate() {
+            let said_before = self.commands[..index]
+                .iter()
+                .any(|earlier| earlier.state == command.state);
+            if let Some(rests) = self.rests_of(&command.state)
+                && !said_before
+            {
+                errors.push(ConstructionError::RestsBesideCall {
+                    state: command.state.clone(),
+                    rests,
                 });
             }
         }
