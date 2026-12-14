@@ -338,6 +338,7 @@ fn code(error: &ConstructionError) -> &'static str {
         ConstructionError::DeadAfterCommand { .. } => "dead-after-command",
         ConstructionError::BesideCommand { .. } => "beside-command",
         ConstructionError::UnknownSay { .. } => "unknown-say",
+        ConstructionError::RestsBesideCall { .. } => "rests-beside-call",
     }
 }
 
@@ -356,6 +357,7 @@ fn about(tree: &Node, error: &ConstructionError) -> Option<(usize, Vec<String>)>
         | ConstructionError::DeadAfterCommand { row, .. }
         | ConstructionError::BesideCommand { row, .. } => way_out(tree, *row),
         ConstructionError::UnknownSay { row, .. } => say_of(tree, *row),
+        ConstructionError::RestsBesideCall { state, .. } => rests_of(tree, state),
         ConstructionError::EmptyTable
         | ConstructionError::InvalidName { .. }
         | ConstructionError::InvalidEndpoint { .. } => None,
@@ -374,6 +376,22 @@ fn say_of(tree: &Node, row: usize) -> Option<(usize, Vec<String>)> {
     })();
     Some(match found {
         Some(say) => (say.at, [path, vec!["say".to_string()]].concat()),
+        None => (at, path),
+    })
+}
+
+/// The `rests` of the state `state`: the key, or the state's own key when
+/// `rests` cannot be found in it.
+fn rests_of(tree: &Node, state: &str) -> Option<(usize, Vec<String>)> {
+    let (at, path) = state_key(tree, state)?;
+    let rests = tree
+        .member("state")?
+        .value
+        .member(state)?
+        .value
+        .member("rests");
+    Some(match rests {
+        Some(rests) => (rests.at, [path, vec!["rests".to_string()]].concat()),
         None => (at, path),
     })
 }
