@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use stol_core::{Exited, Expr, Op, Times, WayOut, way_out};
 use stol_engine::construct::{ConstructionError, Stol, StolParts};
 use stol_engine::define::{Weave, days, minutes, read_duration, write_duration};
-use stol_engine::{Arrival, Command, Ended, Engine, Line, MemoryStore, Stepped, Verb};
+use stol_engine::{Arrival, Command, Ended, Engine, Line, MemoryStore, Rests, Stepped, Verb};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -486,7 +486,7 @@ fn stol_construct_weave_document_errors_say_what_is_wrong() {
         (r#"{ "state": [] }"#.to_string(), "each state"),
         (
             r#"{ "weavecode": 0.1, "state": { "a": { "moves": [] } } }"#.to_string(),
-            "unknown field `moves`, expected one of `why`, `run`, `take`, `query`, `move`",
+            "unknown field `moves`, expected one of `why`, `rests`, `run`, `take`, `query`, `move`",
         ),
         (
             r#"{ "weavecode": 0.1, "state": { "a": "b" } }"#.to_string(),
@@ -1341,15 +1341,20 @@ fn stol_why_a_why_is_one_string() -> TestResult {
     Ok(())
 }
 
-/// Every step of three records through the weave `json` writes: one
-/// that is green, one that is not, and their command's ending and a timer.
-fn stepped(json: &str) -> Result<Vec<Stepped>, Box<dyn Error>> {
+/// An engine over the stol the weave `json` writes, holding no record.
+fn engine(json: &str) -> Result<Engine<Value, MemoryStore<Value>>, Box<dyn Error>> {
     let mut parts: StolParts<Value> = Weave::from_json(json)?
         .parts("changes")
         .map_err(|errors| format!("{errors:?}"))?;
     parts.manifest.endpoint = "http://changes.test".to_string();
     let stol = Stol::new(parts).map_err(|errors| format!("{errors:?}"))?;
-    let mut engine = Engine::new(stol, MemoryStore::new());
+    Ok(Engine::new(stol, MemoryStore::new()))
+}
+
+/// Every step of three records through the weave `json` writes: one
+/// that is green, one that is not, and their command's ending and a timer.
+fn stepped(json: &str) -> Result<Vec<Stepped>, Box<dyn Error>> {
+    let mut engine = engine(json)?;
     let ended = |number, exited| Ended {
         number,
         exited,
@@ -1393,5 +1398,199 @@ fn stol_why_a_weave_with_why_steps_as_the_same_weave_without() -> TestResult {
         !format!("{with:?}").contains("why"),
         "nothing a step says carries a `why`: {with:?}"
     );
+    Ok(())
+}
+
+/// The weave of decision 0048, point 5: three states that say `rests`, one
+/// of them with a way out, and one state with a call that says none.
+const WITH_RESTS: &str = r#"{
+  "weavecode": 0.1,
+  "why": "An issue is checked, and comes back refused or goes on as work.",
+  "start": "checking",
+  "state": {
+    "checking": {
+      "why": "The free checks: words, fields, size.",
+      "take": "mechanical",
+      "move": [
+        { "completed": "sent-back", "when": { "eq": ["result", "refused"] } },
+        { "completed": "ready" },
+        { "failed": "broken" }
+      ]
+    },
+    "sent-back": {
+      "why": "Refused, with the reasons; it goes on when the sender says more.",
+      "rests": "returned",
+      "move": [{ "go": "checking", "when": { "eq": ["said-more", true] } }]
+    },
+    "ready": { "why": "Fit to be worked.", "rests": "finished" },
+    "broken": { "why": "A check could not run.", "rests": "failed" }
+  }
+}"#;
+
+/// `json` with every state's `rests` taken out.
+fn without_rests(json: &str) -> Result<String, serde_json::Error> {
+    let mut weave: Value = serde_json::from_str(json)?;
+    let states = weave.get_mut("state").and_then(Value::as_object_mut);
+    for body in states.into_iter().flat_map(|states| states.values_mut()) {
+        if let Some(body) = body.as_object_mut() {
+            body.remove("rests");
+        }
+    }
+    serde_json::to_string(&weave)
+}
+
+/// What the reader says of a weave whose one state writes `rests` as
+/// `written`, which it does not read.
+fn rests_refused(written: &Value) -> Result<String, String> {
+    let json = format!(
+        "{{ \"weavecode\": 0.1, \"start\": \"a\", \"state\": {{ \"a\": {{\n  \"rests\": {written} }} }} }}"
+    );
+    match Weave::from_json(&json) {
+        Ok(_) => Err(format!("{json} was read")),
+        Err(error) => Ok(error.to_string()),
+    }
+}
+
+/// **`STOL-rests`.** A state says how a record held in it rests (decision
+/// 0048, points 5 and 6): each of the four kinds is read and kept, a state
+/// that says none has none, and the weave is written back with each where
+/// it was read, after the state's `why`.
+#[test]
+fn stol_rests_a_state_says_how_a_record_rests_and_it_is_read_back() -> TestResult {
+    let weave = Weave::from_json(WITH_RESTS)?;
+
+    assert_eq!(weave.rests_of("sent-back"), Some(Rests::Returned));
+    assert_eq!(weave.rests_of("ready"), Some(Rests::Finished));
+    assert_eq!(weave.rests_of("broken"), Some(Rests::Failed));
+    assert_eq!(weave.rests_of("checking"), None);
+    assert_eq!(weave.rests_of("nowhere"), None);
+
+    let written = weave.to_json();
+    assert_eq!(
+        serde_json::from_str::<Value>(&written)?,
+        serde_json::from_str::<Value>(WITH_RESTS)?
+    );
+    assert_eq!(Weave::from_json(&written)?, weave);
+    let (why, rests, ways) = (
+        written.find("\"why\": \"Refused").ok_or("no why")?,
+        written.find("\"rests\": \"returned\"").ok_or("no rests")?,
+        written.find("\"go\": \"checking\"").ok_or("no way out")?,
+    );
+    assert!(why < rests && rests < ways, "{written}");
+
+    let plain = Weave::from_json(&without_rests(WITH_RESTS)?)?;
+    assert_eq!(plain.rests_of("ready"), None);
+    assert!(!plain.to_json().contains("rests"));
+
+    // Each of the four is read from its word and written back as it.
+    let words = ["finished", "failed", "returned", "forwarded"];
+    assert_eq!(Rests::ALL.map(Rests::word), words);
+    for (kind, word) in Rests::ALL.into_iter().zip(words) {
+        let json = format!(
+            r#"{{ "weavecode": 0.1, "start": "a", "state": {{ "a": {{ "rests": "{word}" }} }} }}"#
+        );
+        let weave = Weave::from_json(&json)?;
+        assert_eq!(weave.rests_of("a"), Some(kind));
+        assert!(weave.to_json().contains(&format!("\"rests\": \"{word}\"")));
+    }
+    Ok(())
+}
+
+/// **`STOL-rests`.** Any word but the four is refused where it is written,
+/// in words that list the four (decision 0048, point 6): `done`, a kind in
+/// capitals, and the empty word.
+#[test]
+fn stol_rests_any_other_word_is_refused_in_words_that_list_the_four() -> TestResult {
+    for word in ["done", "Finished", ""] {
+        let said = rests_refused(&json!(word))?;
+        assert!(said.contains(&format!("`rests` is `{word}`")), "{said}");
+        for kind in ["`finished`", "`failed`", "`returned`", "`forwarded`"] {
+            assert!(said.contains(kind), "{kind} is not in: {said}");
+        }
+        assert!(said.contains("at line 2 column"), "{said}");
+    }
+    Ok(())
+}
+
+/// **`STOL-rests`.** A `rests` is one word, written once: any other value,
+/// `null` too, and a second `rests` on one state are refused.
+#[test]
+fn stol_rests_a_rests_is_one_word() -> TestResult {
+    for written in [json!(null), json!(3), json!(["finished"])] {
+        let said = rests_refused(&written)?;
+        assert!(said.contains("expected a string"), "{said}");
+    }
+    let twice = r#"{ "weavecode": 0.1, "start": "a", "state": { "a": { "rests": "failed", "rests": "failed" } } }"#;
+    let said = Weave::from_json(twice)
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(said.contains("duplicate field `rests`"), "{said}");
+
+    // `rests` is a state's key: the top of a weave has none.
+    let top = r#"{ "weavecode": 0.1, "start": "a", "rests": "finished" }"#;
+    let said = Weave::from_json(top)
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(said.contains("unknown field `rests`"), "{said}");
+    Ok(())
+}
+
+/// Every step of one record through the weave `json` writes: its check
+/// refuses it, a patch says more, and its second check lets it on.
+fn one_record_stepped(json: &str) -> Result<Vec<Stepped>, Box<dyn Error>> {
+    let mut engine = engine(json)?;
+    let ended = |number, printed: Value| Ended {
+        number,
+        exited: Exited::Completed,
+        printed: printed.to_string().into_bytes(),
+        ending: stol_engine::step::Ending::default(),
+    };
+    let mut steps = vec![
+        engine.step(&[Arrival::handed(json!({ "title": "x" }))], &[], 0)?,
+        engine.step(&[], &[ended(1, json!({ "result": "refused" }))], 1_000)?,
+        // Held in `sent-back`: a step with nothing new moves nothing.
+        engine.step(&[], &[], 2_000)?,
+    ];
+    let held = engine.store().get("1").cloned().ok_or("no record 1")?;
+    let patch = json!({ "said-more": true });
+    let patch = patch.as_object().ok_or("the patch is no object")?;
+    steps.push(
+        engine
+            .patch(held, patch, 3_000)?
+            .map_err(|unreadable| unreadable.to_string())?,
+    );
+    steps.push(engine.step(&[], &[ended(2, json!({ "result": "fit" }))], 4_000)?);
+    steps.push(engine.step(&[], &[], 5_000)?);
+    Ok(steps)
+}
+
+/// **`STOL-rests`** / **`STOL-state-only`.** A `rests` decides nothing
+/// (decision 0048, point 7): one record stepped through the weave of
+/// decision 0048 and through the same weave without `rests` says the same
+/// thing at every step, move for move, through a state that rests
+/// `returned` and into one that rests `finished`.
+#[test]
+fn stol_rests_a_weave_with_rests_steps_as_the_same_weave_without() -> TestResult {
+    let with = one_record_stepped(WITH_RESTS)?;
+    let without = one_record_stepped(&without_rests(WITH_RESTS)?)?;
+
+    assert_eq!(with, without);
+    let to: Vec<&str> = with
+        .iter()
+        .flat_map(|step| &step.moved)
+        .map(|moved| moved.to.as_str())
+        .collect();
+    assert_eq!(to, ["sent-back", "checking", "ready"]);
+    let started: usize = with.iter().map(|step| step.started.len()).sum();
+    assert_eq!(started, 2, "the check ran twice: {with:?}");
+    let said = format!("{with:?}");
+    for word in ["rests", "returned", "finished"] {
+        assert!(
+            !said.contains(word),
+            "nothing a step says carries `{word}`: {said}"
+        );
+    }
     Ok(())
 }

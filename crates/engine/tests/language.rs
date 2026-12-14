@@ -364,6 +364,15 @@ fn stol_words_the_reader_reads_exactly_the_words() -> TestResult {
         "why is not read"
     );
 
+    // `rests`, on a state, says how a record held there rests (decision
+    // 0048, `STOL-rests`): read and kept, it decides nothing, and it is no
+    // word of the five parts, as `why` is none.
+    assert!(reads.remove("rests"), "rests is not listed");
+    assert!(
+        read(r#"{ "weavecode": 0.1, "start": "a", "state": { "a": { "rests": "finished" } } }"#),
+        "rests is not read"
+    );
+
     let words: BTreeSet<String> = words().into_iter().map(str::to_string).collect();
     assert_eq!(reads, words);
     Ok(())
