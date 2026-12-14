@@ -4,7 +4,9 @@
 //! A test here is a test of a weave, not of stol and not of a command. A
 //! case says everything that comes from outside: the records posted and how
 //! each command ends. Time passes by itself. What is checked is each
-//! record's trace: the states it entered, in order.
+//! record's trace: the states it entered, in order; and, when the case
+//! says `rests`, how the state it ends in says a record rests there
+//! (decision 0048, point 14, **`STOL-rests`**).
 //!
 //! `run` is the place: it drives the host of `stol-host` over a store in
 //! memory, as the contract's "host alone" does. No port, no process, no
@@ -46,7 +48,8 @@ struct Tested {
     /// Each record the case expects, by its `id`.
     records: BTreeMap<String, run::Record>,
     /// What failed beside a trace: a call with no answer, a post refused,
-    /// a weave that did not settle.
+    /// a weave that did not settle, a record that does not rest as the
+    /// case says.
     failures: Vec<String>,
 }
 

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
+use stol_engine::Rests;
 
 /// One case, as its file writes it. A key it does not know is refused.
 #[derive(Debug, Deserialize)]
@@ -55,6 +56,11 @@ pub(super) struct Expect {
     /// The names said for it, in order (decision 0046, point 15); not
     /// checked when left out.
     pub said: Option<Vec<String>>,
+    /// How it must rest: the `rests` of the state its trace ends in, one
+    /// of the four words (decision 0048, point 14); not checked when left
+    /// out. Any other word is refused as the case is read, in words that
+    /// list the four.
+    pub rests: Option<Rests>,
 }
 
 impl Case {
