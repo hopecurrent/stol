@@ -1,8 +1,10 @@
 {
   "weavecode": 0.1,
+  "why": "An idea is reviewed from every angle and revised until it is clean, and is accepted, declined or handed back.",
   "start": "posted",
   "state": {
     "posted": {
+      "why": "The free check: an idea is at least three words.",
       "run": "check",
       "move": [
         { "completed": "reviewing" },
@@ -10,6 +12,7 @@
       ]
     },
     "reviewing": {
+      "why": "Every angle looks at the idea, and it takes their verdict and comments.",
       "take": "review",
       "move": [
         { "completed": "accepted", "when": { "eq": ["verdict", "clean"] } },
@@ -24,6 +27,7 @@
       ]
     },
     "revising": {
+      "why": "The idea is revised to answer the comments, and goes back to the start.",
       "take": "revise",
       "move": [
         { "completed": "posted" },
@@ -31,6 +35,7 @@
       ]
     },
     "asking": {
+      "why": "An angle is the owner's to rule on, and the rulings kept are asked whether the owner allows the idea.",
       "query": "ruled",
       "move": [
         { "completed": "accepted", "when": { "eq": [{ "query": "allow" }, true] } },
@@ -39,21 +44,35 @@
       ]
     },
     "waiting": {
+      "why": "The owner has not ruled yet, and the idea asks again in an hour.",
       "move": [
         { "after": "1h", "go": "asking" }
       ]
     },
     "ruling": {
+      "why": "A ruling of the owner's is posted here, and is kept beside the angle it is about.",
       "run": "remember",
       "move": [
         { "completed": "remembered" }
       ]
     },
-    "accepted": {},
-    "declined": {},
-    "returned": {},
-    "spent": {},
-    "broken": {},
-    "remembered": {}
+    "accepted": {
+      "why": "The idea is clean, or the owner allowed it.",
+      "rests": "finished"
+    },
+    "declined": {
+      "why": "The owner ruled against the idea.",
+      "rests": "finished"
+    },
+    "returned": {
+      "why": "The idea is under three words, and is back with whoever posted it.",
+      "rests": "returned"
+    },
+    "spent": {
+      "why": "The idea still drew comments after three rounds, or could not be revised.",
+      "rests": "returned"
+    },
+    "broken": { "why": "The review could not run.", "rests": "failed" },
+    "remembered": { "why": "The ruling is kept.", "rests": "finished" }
   }
 }

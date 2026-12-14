@@ -3,8 +3,9 @@
 [`examples/weaves/dev.stol.json`](../examples/weaves/dev.stol.json) takes a
 piece of work, has an agent do it, and checks what came back. Its start,
 `queued`, takes `work`; `checking` runs `check`; a piece of work still in
-`queued` after thirty minutes is `abandoned`. From the root of the
-repository:
+`queued` after thirty minutes is `abandoned`. A piece of work rests in one
+of four states: `done` rests `finished`, and `failed`, `abandoned` and
+`rejected` each rest `failed`. From the root of the repository:
 
 ```bash
 STOL_AGENT='your-agent-command' cargo run --bin stol -- --host examples/dev.json
