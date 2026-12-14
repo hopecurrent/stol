@@ -48,6 +48,9 @@
 >
 > 2026-12-14: §2.11 for decision 0048 (item 37.6): `STOL-rest-not-said` is
 > new.
+>
+> 2026-12-14: §2.11 for decision 0048 (item 37.8): `STOL-test` checks
+> `rests`.
 
 A stol is a mechanical gate: it consumes records, checks them against a
 declared set of rules, and produces records that become input for other stols.
@@ -528,8 +531,15 @@ that has not settled after 1000 steps MUST fail and say so. A record
 passes when its trace, the states it entered in order, is `expect.<id>.trace`
 and it holds each field of `expect.<id>.record`, and, when
 `expect.<id>.said` is written, the names said for it (`STOL-say`) are
-those, in order (decision 0046). It MUST print one line a
-case, `ok` or `not ok`, each record's trace under it, the trace wanted
+those, in order (decision 0046), and, when `expect.<id>.rests` is
+written, the state its trace ends in says that `rests` (`STOL-rests`,
+decision 0048): a record whose last state says no `rests` matches no
+kind, and the case MUST fail in words that say what it wants and what the
+state says, or that it says none. A `rests` in a case that is not one of
+the four words MUST be refused as the case is read, in words that list
+the four. It MUST print one line a
+case, `ok` or `not ok`, each record's trace under it, with how it rests
+after the trace when its last state says, the trace wanted
 beside one that differs, and for each weave the ways out no case took, each
 told by its state, how it opened and its target; `--json` MUST say the
 same as one object. It MUST exit 0 when every case passed, 1 when one did
