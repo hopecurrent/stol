@@ -191,7 +191,11 @@ that say what to write.
 it:
 
 - `stol check <weave>` prints every fault, `file:line:column: message`,
-  then each warning. `--json` prints them as data; `--host <threading>`
+  then each warning: a way out to a state the weave does not write
+  (`unwritten-state`), a state only a post reaches
+  (`reached-only-by-a-post`), and, in a weave that says `rests` anywhere,
+  a state with no way out that says none (`rest-not-said`). A warning
+  does not change the exit code. `--json` prints them as data; `--host <threading>`
   also says each command the host would not find, each name an adapter
   hears that no way out says, and warns of each name said that no adapter
   hears.
