@@ -25,11 +25,15 @@
 //! [`stol_server::check`]. `stol graph <weave>`
 //! serves nothing either: it prints the weave as Mermaid, to be read by a
 //! person (item 24.17): that is [`stol_server::graph`].
+//!
+//! `stol --version` prints `stol`, then the build, and exits 0
+//! (`STOL-version`).
 
 use std::error::Error;
 use std::future::Future;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::LazyLock;
 
 use clap::{Parser, Subcommand};
 use stol_engine::define::write_duration;
@@ -42,10 +46,15 @@ use tokio::signal::unix::{SignalKind, signal};
 mod dash;
 mod lsp;
 
+/// What `stol --version` prints after the name: the build, as the health
+/// reply's `releaseId` says it (`STOL-version`).
+static VERSION: LazyLock<String> = LazyLock::new(stol_host::serve::release_id);
+
 /// The command line.
 #[derive(Debug, Parser)]
 #[command(
     name = "stol",
+    version = VERSION.as_str(),
     about = "Serve one stol's HTTP surface, or check or draw a weave",
     args_conflicts_with_subcommands = true
 )]

@@ -69,11 +69,16 @@ pub const HEALTH_TYPE: &str = "application/health+json";
 pub use stol_engine::define::WEAVECODE_VERSION;
 
 /// The build of this stol: the crate's version and, when the build was
-/// told one in `GITHUB_SHA` or `WORKERS_CI_COMMIT_SHA`, its git commit, as
-/// semver build metadata: `0.1.0+1a2b3c4d5e6f`.
+/// told one in `STOL_COMMIT`, `GITHUB_SHA` or `WORKERS_CI_COMMIT_SHA`, its
+/// git commit, as semver build metadata: `0.1.0+1a2b3c4d5e6f`.
+/// `STOL_COMMIT` is read first: the release workflow sets it to the commit
+/// the tag names, which `GITHUB_SHA` is not when the workflow is run by
+/// hand for a tag.
 #[must_use]
 pub fn release_id() -> String {
-    let commit = option_env!("GITHUB_SHA").or(option_env!("WORKERS_CI_COMMIT_SHA"));
+    let commit = option_env!("STOL_COMMIT")
+        .or(option_env!("GITHUB_SHA"))
+        .or(option_env!("WORKERS_CI_COMMIT_SHA"));
     release_of(env!("CARGO_PKG_VERSION"), commit)
 }
 
