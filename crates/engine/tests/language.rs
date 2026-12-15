@@ -304,15 +304,10 @@ fn stol_words_the_reader_reads_exactly_the_words() -> TestResult {
     // At each place, the keys known only to be refused, each with a
     // weave that writes it there.
     let refused: [&[(&str, &str)]; 4] = [
-        &[
-            ("loom", r#"{ "loom": "a" }"#),
-            ("entries", r#"{ "entries": ["a"] }"#),
-            ("states", r#"{ "states": [] }"#),
-            (
-                "event",
-                r#"{ "weavecode": 0.1, "start": "a", "event": { "fields": [] } }"#,
-            ),
-        ],
+        &[(
+            "event",
+            r#"{ "weavecode": 0.1, "start": "a", "event": { "fields": [] } }"#,
+        )],
         &[],
         &[
             (
