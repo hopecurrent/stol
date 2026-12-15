@@ -362,9 +362,9 @@ in `schema/testdata/`.
   read from stdin is named `-`. The draft is built under the name
   `draft` and the address `http://127.0.0.1`, so a file name that is no
   good as a loom's name is not a fault. Each fault carries a JSON
-  Pointer, which 24.2 can print as it is. `check.rs` has a second
-  hand-written JSON reader, to place faults, beside the one finding 30
-  names.
+  Pointer, which 24.2 can print as it is. `check.rs` had a second
+  hand-written JSON reader, to place faults; the `jsonc-parser` crate does
+  that now.
 - 24.4, `graph`: faults go to stderr, so `graph x > x.mmd` writes no
   fault into the drawing. A state name Mermaid would misread is drawn as
   `state "<name>" as _<n>`, and `: ; # " % < > &` become entity codes.

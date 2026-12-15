@@ -20,13 +20,15 @@ type TestResult = Result<(), Box<dyn Error>>;
 const LEASE: Duration = Duration::from_secs(30 * 60);
 
 /// **`STOL-construct`.** The dev example round-trips through JSON, and its
-/// document is the one the weave it reads as writes, to the letter: a
-/// weave that produces nothing writes no `produces` (finding 61).
+/// document says what the weave it reads as writes: a weave that produces nothing writes no `produces` (finding 61).
 #[test]
 fn stol_construct_weaves_are_written_as_the_json_form_writes_them() -> TestResult {
     let dev = example::weave("dev")?;
     assert_eq!(Weave::from_json(&dev.to_json())?, dev);
-    assert_eq!(example::json("dev")?, dev.to_json() + "\n");
+    assert_eq!(
+        serde_json::from_str::<Value>(&example::json("dev")?)?,
+        serde_json::from_str::<Value>(&dev.to_json())?
+    );
     Ok(())
 }
 

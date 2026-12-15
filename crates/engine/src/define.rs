@@ -404,12 +404,11 @@ impl Weave {
         serde_json::from_str(json)
     }
 
-    /// The weave as its JSON document, laid out to be read: what fits
-    /// on a line is on one, so a short way out reads as a line.
+    /// The weave as its JSON document, indented as serde_json indents.
     #[must_use]
     pub fn to_json(&self) -> String {
         // The document holds strings, lists and JSON values: it is written.
-        document::laid_out(&serde_json::to_string(self).unwrap_or_default())
+        serde_json::to_string_pretty(self).unwrap_or_default()
     }
 
     /// **`STOL-start`.** `"start": state`: where a record that comes in is

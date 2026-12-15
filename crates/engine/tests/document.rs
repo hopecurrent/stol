@@ -129,32 +129,13 @@ fn stol_construct_weave_is_written_by_state() -> TestResult {
     Ok(())
 }
 
-/// **`STOL-construct`.** The document is laid out to be read: the states
-/// stay in the order written, a way out that fits on a line is on one, and
-/// a list that does not fit has a member to a line.
+/// **`STOL-construct`.** The states of a document stay in the order written.
 #[test]
-fn stol_construct_weave_document_is_laid_out_to_be_read() {
+fn stol_construct_weave_document_keeps_the_order_of_the_states() {
     let text = code().to_json();
-
-    let line = |wanted: &str| text.lines().any(|line| line == wanted);
-    assert!(
-        line(r#"    "queued": { "move": [{ "go": "leased" }] },"#),
-        "{text}"
-    );
-    assert!(
-        line(r#"      "move": [{ "after": "1m", "go": "lost" }, { "otherwise": "running" }]"#),
-        "{text}"
-    );
-    assert!(line(r#"    "candidate": {}"#), "{text}");
-    assert!(text.lines().all(|line| line.len() <= 80), "{text}");
     let at = |state: &str| text.find(&format!("\"{state}\": {{"));
     assert!(at("queued") < at("leased") && at("leased") < at("running"));
     assert!(at("running") < at("returned") && at("returned") < at("candidate"));
-
-    // A quote, a backslash and a brace inside a string are part of it.
-    let awkward = Weave::new().start(r#"say "no" to \ and } and ,"#);
-    let read = Weave::from_json(&awkward.to_json());
-    assert_eq!(read.ok(), Some(awkward));
 }
 
 /// **`STOL-construct`.** A weave read from JSON with a way out that can
@@ -873,10 +854,13 @@ fn stol_exit_passed_is_a_read_error_that_says_completed() {
 }
 
 /// `built`, read back from `json`, is the same weave, and `built`
-/// writes `json`, laid out as it is.
+/// writes what `json` says.
 fn mirrors(built: &Weave, json: &str) -> TestResult {
     assert_eq!(&Weave::from_json(json)?, built, "{json}");
-    assert_eq!(built.to_json(), json);
+    assert_eq!(
+        serde_json::from_str::<Value>(&built.to_json())?,
+        serde_json::from_str::<Value>(json)?
+    );
     Ok(())
 }
 

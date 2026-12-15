@@ -28,6 +28,9 @@
 
 use std::fmt;
 
+use jsonc_parser::ast::{ObjectProp, Value as Node};
+use jsonc_parser::common::Ranged;
+use jsonc_parser::{CollectOptions, ParseOptions, parse_to_ast};
 use serde::Serialize;
 use serde_json::error::Category;
 
@@ -104,28 +107,26 @@ pub fn namings(weave: &str) -> Vec<Naming> {
     if serde_json::from_str::<serde_json::Value>(weave).is_err() {
         return Vec::new();
     }
-    let Some(tree) = Reader::new(weave).value() else {
-        // Not covered: the reader reads all JSON that serde has read.
+    let Some(tree) = tree(weave) else {
+        // Not covered: the parser reads all JSON that serde has read.
         return Vec::new();
     };
     let mut found = Vec::new();
-    for member in tree.members() {
-        match member.key.as_str() {
-            "start" => found.extend(named(&member.value, Place::Start)),
+    for top in members(&tree) {
+        match top.name.as_str() {
+            "start" => found.extend(named(&top.value, Place::Start)),
             "state" => {
-                for state in member.value.members() {
+                for state in members(&top.value) {
                     found.push(Naming {
-                        state: state.key.clone(),
-                        start: state.at + 1,
-                        end: state.key_end - 1,
+                        state: state.name.as_str().to_string(),
+                        start: state.name.start() + 1,
+                        end: state.name.end() - 1,
                         place: Place::Key,
                     });
-                    let ways = state
-                        .value
-                        .member("move")
-                        .map_or(&[][..], |ways| ways.value.items());
-                    for way in ways.iter().flat_map(Node::members) {
-                        if GOES.contains(&way.key.as_str()) {
+                    let ways =
+                        member(&state.value, "move").map_or(&[][..], |ways| items(&ways.value));
+                    for way in ways.iter().flat_map(members) {
+                        if GOES.contains(&way.name.as_str()) {
                             found.extend(named(&way.value, Place::WayOut));
                         }
                     }
@@ -138,16 +139,13 @@ pub fn namings(weave: &str) -> Vec<Naming> {
 }
 
 /// `node` as a [`Naming`] at `place`, when it is a string.
-fn named(node: &Node, place: Place) -> Option<Naming> {
-    match &node.kind {
-        Kind::Text(state) => Some(Naming {
-            state: state.clone(),
-            start: node.at + 1,
-            end: node.end - 1,
-            place,
-        }),
-        Kind::Object(_) | Kind::List(_) | Kind::Leaf => None,
-    }
+fn named(node: &Node<'_>, place: Place) -> Option<Naming> {
+    node.as_string_lit().map(|state| Naming {
+        state: state.value.to_string(),
+        start: state.start() + 1,
+        end: state.end() - 1,
+        place,
+    })
 }
 
 /// Every fault the host would refuse the weave `text` for at its start, in the
@@ -165,7 +163,7 @@ pub fn check(text: &str) -> Vec<Fault> {
         Err(error) => return vec![unread(&error)],
     };
     let errors = refused(&weave);
-    let tree = Reader::new(text).value();
+    let tree = tree(text);
     errors
         .iter()
         .map(|error| {
@@ -243,7 +241,7 @@ pub fn warnings(text: &str) -> Vec<Fault> {
     let Ok(weave) = Weave::from_json(text) else {
         return Vec::new();
     };
-    let tree = Reader::new(text).value();
+    let tree = tree(text);
     let posted = weave.reached_only_by_a_post().into_iter().map(|state| {
         let place = tree.as_ref().and_then(|tree| state_key(tree, state));
         let message = format!(
@@ -289,17 +287,17 @@ pub fn warnings(text: &str) -> Vec<Fault> {
 /// it learns elsewhere, as a command it cannot find, is said here.
 #[must_use]
 pub fn at(weave: &str, path: &[&str], code: &'static str, message: String) -> Fault {
-    let found = Reader::new(weave).value().and_then(|tree| {
+    let found = tree(weave).and_then(|tree| {
         let mut node = &tree;
         let mut at = None;
         for key in path {
-            if let Some(member) = node.member(key) {
-                at = Some(member.at);
+            if let Some(member) = member(node, key) {
+                at = Some(member.start());
                 node = &member.value;
             } else {
                 // A list is stepped into by the index of an item, at the item.
-                node = node.items().get(key.parse::<usize>().ok()?)?;
-                at = Some(node.at);
+                node = items(node).get(key.parse::<usize>().ok()?)?;
+                at = Some(node.start());
             }
         }
         at
@@ -361,11 +359,11 @@ fn code(error: &ConstructionError) -> &'static str {
 
 /// Where in the weave `error` is, as a byte offset and the keys and
 /// indices that lead there; `None` when it names no place.
-fn about(tree: &Node, error: &ConstructionError) -> Option<(usize, Vec<String>)> {
+fn about(tree: &Node<'_>, error: &ConstructionError) -> Option<(usize, Vec<String>)> {
     match error {
-        ConstructionError::NoStart | ConstructionError::UnknownStart { .. } => tree
-            .member("start")
-            .map(|start| (start.at, vec!["start".to_string()])),
+        ConstructionError::NoStart | ConstructionError::UnknownStart { .. } => {
+            member(tree, "start").map(|start| (start.start(), vec!["start".to_string()]))
+        }
         ConstructionError::TwoCommands { state } => state_key(tree, state),
         ConstructionError::EmptyField { row, .. }
         | ConstructionError::DeadRow { row, .. }
@@ -383,58 +381,51 @@ fn about(tree: &Node, error: &ConstructionError) -> Option<(usize, Vec<String>)>
 
 /// The `say` of the way out that is the table's row `row`: the key, or the
 /// way out when the key cannot be found in it.
-fn say_of(tree: &Node, row: usize) -> Option<(usize, Vec<String>)> {
+fn say_of(tree: &Node<'_>, row: usize) -> Option<(usize, Vec<String>)> {
     let (at, path) = way_out(tree, row)?;
     let found = (|| {
         let index: usize = path.get(3)?.parse().ok()?;
-        let ways = tree.member("state")?.value.member(path.get(1)?)?;
-        let way = ways.value.member("move")?.value.items().get(index)?;
-        way.member("say")
+        let state = member(&member(tree, "state")?.value, path.get(1)?)?;
+        let way = items(&member(&state.value, "move")?.value).get(index)?;
+        member(way, "say")
     })();
     Some(match found {
-        Some(say) => (say.at, [path, vec!["say".to_string()]].concat()),
+        Some(say) => (say.start(), [path, vec!["say".to_string()]].concat()),
         None => (at, path),
     })
 }
 
 /// The `rests` of the state `state`: the key, or the state's own key when
 /// `rests` cannot be found in it.
-fn rests_of(tree: &Node, state: &str) -> Option<(usize, Vec<String>)> {
+fn rests_of(tree: &Node<'_>, state: &str) -> Option<(usize, Vec<String>)> {
     let (at, path) = state_key(tree, state)?;
-    let rests = tree
-        .member("state")?
-        .value
-        .member(state)?
-        .value
-        .member("rests");
+    let states = &member(tree, "state")?.value;
+    let rests = member(&member(states, state)?.value, "rests");
     Some(match rests {
-        Some(rests) => (rests.at, [path, vec!["rests".to_string()]].concat()),
+        Some(rests) => (rests.start(), [path, vec!["rests".to_string()]].concat()),
         None => (at, path),
     })
 }
 
 /// The key under `state` that writes `state`.
-fn state_key(tree: &Node, state: &str) -> Option<(usize, Vec<String>)> {
-    tree.member("state")?
-        .value
-        .member(state)
-        .map(|named| (named.at, vec!["state".to_string(), state.to_string()]))
+fn state_key(tree: &Node<'_>, state: &str) -> Option<(usize, Vec<String>)> {
+    member(&member(tree, "state")?.value, state)
+        .map(|named| (named.start(), vec!["state".to_string(), state.to_string()]))
 }
 
 /// The entry under `move` that is the table's row `row`: the rows are the
 /// ways out in the order written, state by state (`Weave::parts`).
-fn way_out(tree: &Node, row: usize) -> Option<(usize, Vec<String>)> {
-    let states = tree.member("state")?.value.members();
-    states
+fn way_out(tree: &Node<'_>, row: usize) -> Option<(usize, Vec<String>)> {
+    members(&member(tree, "state")?.value)
         .iter()
         .flat_map(|state| {
-            let ways = state
-                .value
-                .member("move")
-                .map_or(&[][..], |ways| ways.value.items());
+            let ways = member(&state.value, "move").map_or(&[][..], |ways| items(&ways.value));
             ways.iter().enumerate().map(move |(index, way)| {
-                let path = [state.key.as_str(), "move", &index.to_string()].map(str::to_string);
-                (way.at, [vec!["state".to_string()], path.to_vec()].concat())
+                let path = [state.name.as_str(), "move", &index.to_string()].map(str::to_string);
+                (
+                    way.start(),
+                    [vec!["state".to_string()], path.to_vec()].concat(),
+                )
             })
         })
         .nth(row)
@@ -459,165 +450,26 @@ fn pointer(path: &[String]) -> String {
         .collect()
 }
 
-/// A JSON value, with where it is in the text.
-struct Node {
-    /// The offset of its first byte.
-    at: usize,
-    /// The offset just past its last byte.
-    end: usize,
-    kind: Kind,
+/// The JSON `text` writes, each value and key with the bytes it is at. It is
+/// handed only text serde has read: what it cannot read is `None`, and a
+/// fault is then placed at 1:1.
+fn tree(text: &str) -> Option<Node<'_>> {
+    parse_to_ast(text, &CollectOptions::default(), &ParseOptions::default())
+        .ok()?
+        .value
 }
 
-/// What a [`Node`] is: objects and lists are looked into, and a string
-/// is read.
-enum Kind {
-    Object(Vec<Member>),
-    List(Vec<Node>),
-    /// A string, its escapes read.
-    Text(String),
-    Leaf,
+/// The members of `node`, when it is an object, in the order written.
+fn members<'a, 'b>(node: &'b Node<'a>) -> &'b [ObjectProp<'a>] {
+    node.as_object().map_or(&[], |object| &object.properties)
 }
 
-/// One key of an object and its value.
-struct Member {
-    /// The key, its escapes read.
-    key: String,
-    /// The offset of the key's opening quote.
-    at: usize,
-    /// The offset just past the key's closing quote.
-    key_end: usize,
-    value: Node,
+/// The items of `node`, when it is a list.
+fn items<'a, 'b>(node: &'b Node<'a>) -> &'b [Node<'a>] {
+    node.as_array().map_or(&[], |list| &list.elements)
 }
 
-impl Node {
-    /// The members, when this is an object.
-    fn members(&self) -> &[Member] {
-        match &self.kind {
-            Kind::Object(members) => members,
-            // [`namings`] reads JSON that may be no weave.
-            Kind::List(_) | Kind::Text(_) | Kind::Leaf => &[],
-        }
-    }
-
-    /// The items, when this is a list.
-    fn items(&self) -> &[Node] {
-        match &self.kind {
-            Kind::List(items) => items,
-            // [`namings`] reads JSON that may be no weave.
-            Kind::Object(_) | Kind::Text(_) | Kind::Leaf => &[],
-        }
-    }
-
-    /// The first member under `key`, when this is an object that has one.
-    fn member(&self, key: &str) -> Option<&Member> {
-        self.members().iter().find(|member| member.key == key)
-    }
-}
-
-/// Reads JSON that serde has already read, keeping where each value and
-/// key is. It is handed only text that parsed, so it checks nothing; what
-/// it cannot read is `None`, and the fault is then placed at 1:1.
-struct Reader<'a> {
-    text: &'a str,
-    at: usize,
-}
-
-impl<'a> Reader<'a> {
-    fn new(text: &'a str) -> Self {
-        Self { text, at: 0 }
-    }
-
-    fn byte(&self) -> Option<u8> {
-        self.text.as_bytes().get(self.at).copied()
-    }
-
-    fn blank(&mut self) {
-        while matches!(self.byte(), Some(b' ' | b'\n' | b'\r' | b'\t')) {
-            self.at += 1;
-        }
-    }
-
-    fn value(&mut self) -> Option<Node> {
-        self.blank();
-        let at = self.at;
-        let kind = match self.byte()? {
-            b'{' => Kind::Object(self.members()?),
-            b'[' => Kind::List(self.items()?),
-            b'"' => Kind::Text(serde_json::from_str(self.string()?).ok()?),
-            _ => {
-                while !matches!(
-                    self.byte(),
-                    None | Some(b',' | b']' | b'}' | b' ' | b'\n' | b'\r' | b'\t')
-                ) {
-                    self.at += 1;
-                }
-                Kind::Leaf
-            }
-        };
-        // A value is never empty: one that is would be read again forever.
-        (self.at > at).then_some(Node {
-            at,
-            end: self.at,
-            kind,
-        })
-    }
-
-    fn members(&mut self) -> Option<Vec<Member>> {
-        let mut members = Vec::new();
-        self.at += 1;
-        loop {
-            self.blank();
-            match self.byte()? {
-                b'}' => break,
-                b',' => self.at += 1,
-                _ => {
-                    let at = self.at;
-                    let key = serde_json::from_str(self.string()?).ok()?;
-                    let key_end = self.at;
-                    self.blank();
-                    // The colon.
-                    self.at += 1;
-                    let value = self.value()?;
-                    members.push(Member {
-                        key,
-                        at,
-                        key_end,
-                        value,
-                    });
-                }
-            }
-        }
-        self.at += 1;
-        Some(members)
-    }
-
-    fn items(&mut self) -> Option<Vec<Node>> {
-        let mut items = Vec::new();
-        self.at += 1;
-        loop {
-            self.blank();
-            match self.byte()? {
-                b']' => break,
-                b',' => self.at += 1,
-                _ => items.push(self.value()?),
-            }
-        }
-        self.at += 1;
-        Some(items)
-    }
-
-    /// A string, its quotes and escapes as written.
-    fn string(&mut self) -> Option<&'a str> {
-        let start = self.at;
-        self.at += 1;
-        loop {
-            match self.byte()? {
-                b'\\' => self.at += 2,
-                b'"' => break,
-                _ => self.at += 1,
-            }
-        }
-        self.at += 1;
-        self.text.get(start..self.at)
-    }
+/// The first member of `node` under `key`, when it is an object with one.
+fn member<'a, 'b>(node: &'b Node<'a>, key: &str) -> Option<&'b ObjectProp<'a>> {
+    node.as_object()?.get(key)
 }
