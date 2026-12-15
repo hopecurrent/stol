@@ -110,6 +110,13 @@ struct Cli {
     /// are the threading's for that effect.
     #[arg(long = "run", value_name = "EFFECT=COMMAND", value_parser = command::parse)]
     run: Vec<(String, String)>,
+
+    /// Stop, as at a request to terminate, when standard input closes. For
+    /// a program that starts a stol and holds the other end of a pipe to
+    /// it: however that program ends, the stol ends too, with the commands
+    /// it runs. What is written to the pipe is not read as anything.
+    #[arg(long = "stop-with-stdin")]
+    stop_with_stdin: bool,
 }
 
 /// `--draft`, refused: the flag is `--weave` now (decision 0030).
@@ -280,13 +287,22 @@ fn main() -> ExitCode {
             port,
             events,
         }) => dash::serve(&threadings, port, &events),
-        None => match run(cli, |_| told_to_stop()) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("stol: {error}");
-                ExitCode::FAILURE
+        None => {
+            let with_stdin = cli.stop_with_stdin;
+            let until = async move {
+                tokio::select! {
+                    () = told_to_stop() => {}
+                    () = stdin_closed(), if with_stdin => {}
+                }
+            };
+            match run(cli, |_| until) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("stol: {error}");
+                    ExitCode::FAILURE
+                }
             }
-        },
+        }
     }
 }
 
@@ -310,6 +326,19 @@ async fn told_to_stop() {
         _ = tokio::signal::ctrl_c() => {}
         () = terminated => {}
     }
+}
+
+/// Resolves when standard input is at its end, or cannot be read: whoever
+/// held the other end of it is gone, or let it go.
+async fn stdin_closed() {
+    let (closed, told) = tokio::sync::oneshot::channel();
+    // A thread of its own and not one of tokio's: a read of standard input
+    // cannot be called off, and tokio waits for its threads when it stops.
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        let _ = closed.send(());
+    });
+    let _ = told.await;
 }
 
 /// Start the stol the threading names, as the document says: the
