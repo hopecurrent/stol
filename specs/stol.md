@@ -252,6 +252,11 @@ a record from one state to another. Binding sources to entry states
 needed, and MAY miss one; neither changes where records end up. After a
 crash a host MUST be able to resume from its store alone.
 
+**`STOL-store-fails`.** A host whose store fails when a record is due MUST
+say so in its log, with the store's reason, the first time and each time the
+reason changes, and again when the store works. It MUST try again, and MUST
+wait longer before each try, up to a bound.
+
 **`STOL-writer`.** At any moment at most one `step` MUST be writing a given
 record. A stol MAY run in more than one place provided that holds.
 

@@ -125,6 +125,11 @@ does not start, and it says every fault it found.
 Nothing fails quietly. There is no fourth result that means "nothing
 happened".
 
+A store that fails while a record is due, a full disk say, is tried again
+after a second, then after twice as long each time, up to a minute. What it
+says is written to standard error the first time and whenever it changes,
+and so is that it works again.
+
 A command still running when the stol stops is never run again. When the
 stol starts again over the same `data`, it says that command failed, so
 the record takes its `failed` way out, or is gone when the state writes

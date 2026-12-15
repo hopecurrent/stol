@@ -31,6 +31,10 @@ pub const DEFAULT_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// failed, in milliseconds.
 pub const RETRY_MS: u64 = 1_000;
 
+/// The longest a store that goes on failing is left before it is tried
+/// again, in milliseconds: a minute. Each wait before it is twice the last.
+pub const RETRY_MOST_MS: u64 = 60_000;
+
 /// A leaf: what a host binds to a name a state's command line may be. It
 /// is a command, and how long the command may run.
 #[derive(Debug, Clone, PartialEq, Eq)]

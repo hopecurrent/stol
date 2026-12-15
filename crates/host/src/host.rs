@@ -44,12 +44,14 @@
 //! idle until something arrives. Nothing but the store decides the time,
 //! so a host started again over the same store says the right time on the
 //! next request. A store that fails is tried again a second on
-//! ([`RETRY_MS`]).
+//! ([`RETRY_MS`]), then after twice as long each time, up to a minute
+//! ([`RETRY_MOST_MS`]). What it says is a line in the log the first time and
+//! whenever it changes, and one more says it works again (`STOL-store-fails`).
 //!
 //! **An ending the store could not keep** is not lost (decision 0035,
 //! "Where the two hosts differ"; finding 130). The host remembers it, asks
 //! to be woken a second on, and at that wake says it again, before its
-//! step, until it is kept. So no place says an ending again itself: it
+//! step, until it is kept, less and less often as above. So no place says an ending again itself: it
 //! hands each ending in once. What the host remembers it remembers in
 //! memory. A host started again finds in its store each record whose
 //! command had not ended, and owes the ending of each as failed
@@ -86,7 +88,7 @@ use crate::Keep;
 use crate::event::{self, Event};
 use crate::request::{Request, Response, Route, route};
 use crate::serve::{self, Exit, Reply, STDERR_TAIL, SubmitError, WeaveId};
-use crate::threading::{Adapter, CHALLENGE, RETRY_MS, Token, allows};
+use crate::threading::{Adapter, CHALLENGE, RETRY_MOST_MS, RETRY_MS, Token, allows};
 
 /// What a host is told when it starts, beside its stol and its store. All
 /// of it is data.
@@ -270,6 +272,38 @@ struct Running {
     began: u64,
 }
 
+/// What the store failed at and has not done since: why, and when the host
+/// tries it next.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Failing {
+    /// Why, in the store's words.
+    why: String,
+    /// How long after the last failure the next try is, in milliseconds.
+    wait: u64,
+    /// When the next try is, in Unix milliseconds.
+    until: u64,
+}
+
+impl Failing {
+    /// The store failed at `now` for `why`, having failed before as `before`
+    /// says: what that makes, and whether `why` is news. Failing again
+    /// before its time, as two endings said at one wake do, puts nothing
+    /// off further.
+    fn after(before: Option<Self>, why: &str, now: u64) -> (Self, bool) {
+        let news = before.as_ref().is_none_or(|before| before.why != why);
+        let (wait, until) = match before {
+            Some(before) if now < before.until => (before.wait, before.until),
+            before => {
+                let wait = before.map_or(0, |before| before.wait.saturating_mul(2));
+                let wait = wait.clamp(RETRY_MS, RETRY_MOST_MS);
+                (wait, now.saturating_add(wait))
+            }
+        };
+        let why = why.to_string();
+        (Self { why, wait, until }, news)
+    }
+}
+
 /// A stol, hosted: its engine over a store, and what the host has said and
 /// not yet been asked for.
 pub struct Host<R, S> {
@@ -306,9 +340,12 @@ pub struct Host<R, S> {
     /// Each ending the store could not keep, and each the host before this
     /// one never said, by its command's number, to say at the next wake.
     owed: BTreeMap<u64, Ran>,
-    /// The time to say the endings owed at: a second after the last was not
-    /// kept, or at once for those of the host before this one.
-    again: Option<u64>,
+    /// Why the endings owed were not kept, and when to say them next: at
+    /// once for those of the host before this one. None when none is owed.
+    unkept: Option<Failing>,
+    /// Why the store could not be stepped at the last wake, or read for the
+    /// next one, and when to wake next. None since it last kept a step.
+    failing: Option<Failing>,
     /// How many times the host has called `step`.
     steps: u64,
 }
@@ -364,7 +401,8 @@ where
             deliveries: Vec::new(),
             said: None,
             running,
-            again: (!owed.is_empty()).then_some(0),
+            unkept: (!owed.is_empty()).then(Failing::default),
+            failing: None,
             owed,
             steps: 0,
         })
@@ -557,8 +595,7 @@ where
         let stepped = kept.and_then(|stepped| stepped.map_err(|error| error.to_string()));
         self.stepped(stepped.map_err(|why| Reply::refused(500, &why))?, now);
         if let Some(number) = held.command {
-            self.running.remove(&number);
-            self.owed.remove(&number);
+            self.settled(number);
             self.stops.push(number);
         }
         Ok(())
@@ -680,23 +717,48 @@ where
     }
 
     /// Remember the ending of command `number`, which the store could not
-    /// keep for `why`, to say again a second after `now`.
+    /// keep for `why`, to say again later ([`Failing::after`]).
     fn owe(&mut self, number: u64, ran: &Ran, why: &str, now: u64) {
-        self.log.push(format!(
-            "stol: command {number}: its ending was not kept, and is said again: {why}"
-        ));
-        self.owed.insert(number, ran.clone());
-        self.again = Some(now.saturating_add(RETRY_MS));
+        let (unkept, news) = Failing::after(self.unkept.take(), why, now);
+        self.unkept = Some(unkept);
+        let first = self.owed.insert(number, ran.clone()).is_none();
+        if first || news {
+            self.log.push(format!(
+                "stol: command {number}: its ending was not kept, and is said again: {why}"
+            ));
+        }
+    }
+
+    /// Command `number` is done with: it is not running, and no ending of
+    /// it is owed.
+    fn settled(&mut self, number: u64) {
+        self.running.remove(&number);
+        self.owed.remove(&number);
+        if self.owed.is_empty() {
+            self.unkept = None;
+        }
+    }
+
+    /// The store could not step the records due, or say when the next is,
+    /// for `why`: say so when it is news, and try again later
+    /// ([`Failing::after`]).
+    fn store_failed(&mut self, why: &str, now: u64) {
+        let (failing, news) = Failing::after(self.failing.take(), why, now);
+        self.failing = Some(failing);
+        if news {
+            self.log.push(format!(
+                "stol: the records that are due were not stepped, and are tried again: {why}"
+            ));
+        }
     }
 
     /// Say again each ending owed whose time has come, at `now`: one the
     /// store could not keep again is owed again.
     fn say_again(&mut self, now: u64) {
-        if self.again.is_none_or(|at| at > now) {
+        if self.unkept.as_ref().is_none_or(|unkept| unkept.until > now) {
             return;
         }
-        self.again = None;
-        for (number, ran) in std::mem::take(&mut self.owed) {
+        for (number, ran) in self.owed.clone() {
             if let Err(why) = self.ended(number, &ran, now) {
                 self.owe(number, &ran, &why, now);
             }
@@ -705,10 +767,6 @@ where
 
     /// [`command_ended`](Self::command_ended), with no time to wake.
     fn ended(&mut self, number: u64, ran: &Ran, now: u64) -> Result<(), String> {
-        let said = ran.said();
-        if !said.is_empty() {
-            self.log.push(format!("stol: command {number}: {said}"));
-        }
         let ending = ran.ending(self.log_keep);
         let told = self.running.get(&number).map(|running| {
             let took = now.saturating_sub(running.began);
@@ -738,8 +796,11 @@ where
         // Said once `step` has taken it: an ending the store could not keep
         // is said again, and told then. One said again by the place as well
         // is owed no longer.
-        self.running.remove(&number);
-        self.owed.remove(&number);
+        self.settled(number);
+        let said = ran.said();
+        if !said.is_empty() {
+            self.log.push(format!("stol: command {number}: {said}"));
+        }
         // It carries the named fields of the record as the step left it.
         if let Some(told) = told {
             let record = stepped
@@ -773,24 +834,19 @@ where
     /// come ([`command_ended`](Self::command_ended)), then call `step` at
     /// the time `now` with nothing, as one write ([`Keep::one_write`]), and
     /// return when to wake the host next, or none: the stol is idle. When
-    /// the store failed, nothing the step wrote is kept, and the host is
-    /// woken a second on.
+    /// the store failed, nothing the step wrote is kept, the log says why
+    /// when it is news, and the host is woken later ([`Failing::after`]).
     pub fn alarm(&mut self, now: u64) -> Option<u64> {
         self.say_again(now);
         self.steps += 1;
         let stepped = S::one_write(&mut self.engine, None, |engine| engine.step(&[], &[], now));
-        let wanted = match stepped {
-            Ok(Ok(stepped)) => {
-                self.stepped(stepped, now);
-                self.wanted(now)
-            }
-            Ok(Err(_)) | Err(_) => {
-                let retry = now.saturating_add(RETRY_MS);
-                Some(self.again.map_or(retry, |again| again.min(retry)))
-            }
-        };
-        self.armed = wanted;
-        wanted
+        match stepped {
+            Ok(Ok(stepped)) => self.stepped(stepped, now),
+            Ok(Err(error)) => self.store_failed(&error.to_string(), now),
+            Err(error) => self.store_failed(&format!("record store: {error}"), now),
+        }
+        self.armed = self.wanted(now);
+        self.armed
     }
 
     /// **`STOL-verb`.** The state's commands to start now: one for each a
@@ -857,6 +913,10 @@ where
     /// The events the step makes ([`Event::stepped`]) are said at the time
     /// `now`, in their order.
     fn stepped(&mut self, stepped: Stepped, now: u64) {
+        if self.failing.take().is_some() {
+            self.log
+                .push("stol: the records that are due are stepped again".to_string());
+        }
         for event in Event::stepped(&stepped, self.engine.stol().carry()) {
             self.say(&event, now);
         }
@@ -878,17 +938,20 @@ where
 
     /// When the host next needs waking, as the store stands: the earliest
     /// wake time among the records, or the time to say the endings owed
-    /// again, whichever is sooner. A store that cannot be read is asked
-    /// again in a second.
-    fn wanted(&self, now: u64) -> Option<u64> {
-        let due = match self.engine.store().next_wake() {
-            Ok(wake) => wake,
-            Err(_) => Some(now.saturating_add(RETRY_MS)),
-        };
-        match (due, self.again) {
-            (Some(due), Some(again)) => Some(due.min(again)),
-            (due, again) => due.or(again),
+    /// again, whichever is sooner. A store that fails is not asked to step
+    /// before its next try, and one that cannot be read is asked then.
+    fn wanted(&mut self, now: u64) -> Option<u64> {
+        let wake = self.engine.store().next_wake();
+        if let Err(error) = &wake {
+            self.store_failed(&format!("record store: {error}"), now);
         }
+        let retry = self.failing.as_ref().map(|failing| failing.until);
+        let due = match wake {
+            Ok(wake) => wake.map(|wake| wake.max(retry.unwrap_or_default())),
+            Err(_) => retry,
+        };
+        let again = self.unkept.as_ref().map(|unkept| unkept.until);
+        due.into_iter().chain(again).min()
     }
 }
 

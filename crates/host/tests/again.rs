@@ -90,8 +90,9 @@ fn states(host: &mut Hosted, now: u64) -> Result<Vec<String>, Box<dyn Error>> {
 
 /// **`STOL-exit`** / finding 130. An ending not kept asks for a wake a
 /// second on, and is not said again before it; one the store fails again
-/// at that wake is owed again, a second later; the next is kept, and the
-/// record moves by it. Each time it was not kept is a line in the log.
+/// at that wake is owed again, two seconds later; the next is kept, and the
+/// record moves by it. That it was not kept is one line in the log, not one
+/// for each time.
 #[test]
 fn finding_130_an_ending_not_kept_is_said_again_until_it_is() -> TestResult {
     let (mut host, breaker) = host()?;
@@ -106,21 +107,21 @@ fn finding_130_an_ending_not_kept_is_said_again_until_it_is() -> TestResult {
     assert_eq!(host.alarm(T0 + 500), Some(T0 + 10 + RETRY_MS));
     assert_eq!(states(&mut host, T0 + 500)?, ["completes"]);
 
-    // Said again, and not kept again: owed a second on.
+    // Said again, and not kept again: owed two seconds on.
     breaker.after(0);
     let again = T0 + 10 + RETRY_MS;
-    assert_eq!(host.alarm(again), Some(again + RETRY_MS));
+    assert_eq!(host.alarm(again), Some(again + 2 * RETRY_MS));
     assert_eq!(states(&mut host, again)?, ["completes"]);
 
     // Kept: nothing is owed, and the stol is idle.
-    assert_eq!(host.alarm(again + RETRY_MS), None);
-    assert_eq!(states(&mut host, again + RETRY_MS)?, ["done"]);
+    assert_eq!(host.alarm(again + 2 * RETRY_MS), None);
+    assert_eq!(states(&mut host, again + 2 * RETRY_MS)?, ["done"]);
     let not_kept = host
         .log()
         .iter()
         .filter(|line| line.contains("its ending was not kept, and is said again"))
         .count();
-    assert_eq!(not_kept, 2);
+    assert_eq!(not_kept, 1);
     Ok(())
 }
 
@@ -210,5 +211,50 @@ fn stol_restart_a_record_with_no_command_running_is_left_as_it_is() -> TestResul
     let mut host = host_over(host.store().clone())?;
     assert_eq!(host.sooner(T0 + 20), None);
     assert_eq!(states(&mut host, T0 + 20)?, ["done"]);
+    Ok(())
+}
+
+/// **`STOL-store-fails`.** A store that cannot keep the step of a record
+/// that is due is said once, not at every try, and each try comes twice as
+/// long after the last, up to a minute. A request does not bring the next
+/// one sooner. Once the store keeps a step, the record has moved and the
+/// log says the store works.
+#[test]
+fn stol_store_fails_a_wake_not_kept_is_said_once_and_tried_less_often() -> TestResult {
+    let (mut host, breaker) = host()?;
+    let mut request = Request::post("/records", "{}");
+    request.query = Some("state=waiting".to_string());
+    let (response, wake) = host.fetch(&request, T0);
+    assert_eq!(response.status, 201, "{}", response.body);
+    let mut at = wake.ok_or("the host asked for no wake")?;
+
+    let mut waits = Vec::new();
+    for _ in 0..8 {
+        breaker.after(0);
+        let next = host.alarm(at).ok_or("the host asked for no wake")?;
+        waits.push(next - at);
+        assert_eq!(host.sooner(at), None);
+        at = next;
+    }
+    assert_eq!(
+        waits,
+        [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000]
+    );
+    let said = host.log();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with(
+            "stol: the records that are due were not stepped, and are tried again: record store: "
+        ),
+        "{said:?}"
+    );
+    assert_eq!(states(&mut host, at)?, ["waiting"]);
+
+    assert_eq!(host.alarm(at), None);
+    assert_eq!(states(&mut host, at)?, ["done"]);
+    assert_eq!(
+        host.log(),
+        ["stol: the records that are due are stepped again"]
+    );
     Ok(())
 }
