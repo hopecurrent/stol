@@ -2,8 +2,7 @@
 //! value it is about (decision 0026, point 2; plan item 25.3, finding 82).
 //!
 //! These faults are refused while serde reads the document: `weavecode` at
-//! a version not read, `loom`, `entries` and `states`, and a way out with no
-//! `go`, with two conditions, with `go` beside `completed`, with
+//! a version not read, `event`, and a way out with no `go`, with two conditions, with `go` beside `completed`, with
 //! `"completed": true`, or with `run` on it. Each is said where it is written,
 //! not at 1:1, in its own words.
 
@@ -45,16 +44,8 @@ fn check_0026_places_a_refused_key_on_its_line() -> TestResult {
             "`weavecode` 2 is not read: this stol reads weavecode version 0.1, written as \"weavecode\": 0.1",
         ),
         (
-            r#""loom": "x""#,
-            "`loom` is not read: a weave has no name; the host names the stol, with --name or else the weave's file name",
-        ),
-        (
-            r#""entries": ["a"]"#,
-            "`entries` is not read: a weave names its one start, as in \"start\": \"received\", and a sender may name any other state",
-        ),
-        (
-            r#""states": { "a": {} }"#,
-            "`states` is not read: the states are written under `state`, each one object with its ways out under `move`",
+            r#""event": { "fields": [] }"#,
+            "`event` is not read: a weave defines what it says under `says` at the top, as in \"says\": { \"trace\": [\"repo\"], \"answered\": [\"model\"] }, and a way out says one of them, as in { \"completed\": \"done\", \"say\": \"answered\" }",
         ),
     ];
     for (key, says) in cases {

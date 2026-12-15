@@ -86,8 +86,8 @@ impl<'de> Deserialize<'de> for Span {
 ///
 /// Each fault of the document is raised while serde reads the value it is
 /// about, so serde_json places it at that value's line and column (finding
-/// 82): `weavecode`, `loom`, `entries` and `states` by the function that
-/// reads the key, a way out by [`WaySeed`] as it is read.
+/// 82): `weavecode` and `event` by the function that reads the key, a way
+/// out by [`WaySeed`] as it is read.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Document {
@@ -110,15 +110,6 @@ pub(super) struct Document {
         deserialize_with = "a_why"
     )]
     why: Option<String>,
-    /// The key a weave's name was written under before decision 0020:
-    /// known, so that it is refused in words.
-    #[serde(
-        default,
-        skip_serializing,
-        rename = "loom",
-        deserialize_with = "no_loom"
-    )]
-    _loom: Option<IgnoredAny>,
     /// **`STOL-start`.** The start, at the top of the document.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     start: String,
@@ -139,26 +130,8 @@ pub(super) struct Document {
         deserialize_with = "no_event"
     )]
     _event: Option<IgnoredAny>,
-    /// The key the entry states were written under before decision 0020:
-    /// known, so that it is refused in words.
-    #[serde(
-        default,
-        skip_serializing,
-        rename = "entries",
-        deserialize_with = "no_entries"
-    )]
-    _entries: Option<IgnoredAny>,
     #[serde(default)]
     state: States,
-    /// The key the states were written under before decision 0020: known,
-    /// so that it is refused in words.
-    #[serde(
-        default,
-        skip_serializing,
-        rename = "states",
-        deserialize_with = "no_states"
-    )]
-    _states: Option<IgnoredAny>,
     /// Where an editor finds the weave's JSON Schema, by the key JSON
     /// Schema names for it (decision 0032): a string, read and set aside,
     /// so a document that is read never holds it and it is not written
@@ -286,30 +259,6 @@ fn weavecode(version: &serde_json::Value) -> Result<(), String> {
     Err(format!(
         "`weavecode` {version} is not read: this stol reads weavecode version {WEAVECODE_VERSION}, written as \"weavecode\": {WEAVECODE_VERSION}"
     ))
-}
-
-/// The value under `loom`, refused.
-fn no_loom<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<IgnoredAny>, D::Error> {
-    refused(
-        deserializer,
-        "`loom` is not read: a weave has no name; the host names the stol, with --name or else the weave's file name",
-    )
-}
-
-/// The value under `entries`, refused.
-fn no_entries<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<IgnoredAny>, D::Error> {
-    refused(
-        deserializer,
-        "`entries` is not read: a weave names its one start, as in \"start\": \"received\", and a sender may name any other state",
-    )
-}
-
-/// The value under `states`, refused.
-fn no_states<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<IgnoredAny>, D::Error> {
-    refused(
-        deserializer,
-        "`states` is not read: the states are written under `state`, each one object with its ways out under `move`",
-    )
 }
 
 /// Read the value `deserializer` holds and refuse it, saying `why`.
@@ -858,13 +807,10 @@ impl From<Weave> for Document {
         Self {
             weavecode: Some(WEAVECODE_VERSION),
             why: weave.why,
-            _loom: None,
             start: weave.start,
             says: weave.says,
             _event: None,
-            _entries: None,
             state: States(states),
-            _states: None,
             _schema: None,
         }
     }

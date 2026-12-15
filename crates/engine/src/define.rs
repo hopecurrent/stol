@@ -146,8 +146,7 @@
 //! - `start` names the start, at the top of the document (decision 0020,
 //!   point 2). There is one, and no list of other states a record may come
 //!   in at. A document names no upstream: the host binds each source and
-//!   record type to a state, or leaves it to the start. `entries` is an
-//!   error that says `start` is written in its place.
+//!   record type to a state, or leaves it to the start.
 //! - `why`, at the top and on a state, is one sentence that says what the
 //!   weave or the state is for (decision 0048): a string that is not
 //!   empty, is at most 500 bytes and holds no control character, and any
@@ -160,8 +159,7 @@
 //!   other word is an error that lists the four. It is read and kept, and
 //!   decides nothing. [`Weave::rests_of`] reads it; no Rust call writes
 //!   one.
-//! - The document names no stol: `"loom"` is an error that says the host
-//!   names it.
+//! - The document names no stol: the host names it.
 //! - A key the document does not know is an error, as is a way out with two
 //!   conditions. Everything else that can be wrong with a weave is a
 //!   [`ConstructionError`] when it is built.
