@@ -26,7 +26,7 @@
 //! what a step produced is not one this store writes.
 
 use std::{
-    fs::{File, OpenOptions},
+    fs::{File, OpenOptions, TryLockError},
     io::{self, Read, Write},
     path::Path,
 };
@@ -142,18 +142,36 @@ where
     /// from the file and the store opens without it. The directory the file
     /// lives in is not created.
     ///
+    /// **`STOL-writer`.** The file is locked for as long as the journal is
+    /// open, and the system lets the lock go however the process ends, so
+    /// two stols never write one file.
+    ///
     /// # Errors
     ///
+    /// One of kind [`io::ErrorKind::ResourceBusy`] when another stol has the
+    /// file open.
     /// An [`io::Error`] when the file cannot be opened, read or cut back, and
     /// one of kind [`io::ErrorKind::InvalidData`] naming the line when a
     /// whole line is not one this store wrote: that is damage, not a crash,
     /// and the store does not guess past it.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
+        let path = path.as_ref();
         let mut file = OpenOptions::new()
             .read(true)
             .append(true)
             .create(true)
             .open(path)?;
+        file.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => io::Error::new(
+                io::ErrorKind::ResourceBusy,
+                format!(
+                    "another stol is running with its records in {}: stop it, or give this one \
+                     another file (data, or --data)",
+                    path.display()
+                ),
+            ),
+            TryLockError::Error(error) => error,
+        })?;
 
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;

@@ -1263,7 +1263,7 @@ Each item is its own pull request, with the test that failed before it.
 |---|---|---|---|---|---|
 | 38.1 | A host started again says that each command the last host left running has failed, so its record moves and can be patched (decision 0053) | XS | done | — | — |
 | 38.2 | A flag that stops the stol when its standard input closes, so it ends with the app that started it: `--stop-with-stdin` | XS | done | — | — |
-| 38.3 | A second stol over one journal refuses to start | XXS | ready | — | — |
+| 38.3 | A second stol over one journal refuses to start | XXS | done | — | — |
 | 38.4 | The journal stops growing without bound, a move writes what changed, and a record's log has a bound | S | ready | 38.3 | — |
 | 38.5 | A store that fails at a wake is said, and tried again less and less often | XS | ready | — | — |
 | 38.6 | The line that says a record is gone names the record | XXS | ready | — | — |

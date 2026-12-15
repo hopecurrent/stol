@@ -125,6 +125,9 @@ does not start, and it says every fault it found.
 Nothing fails quietly. There is no fourth result that means "nothing
 happened".
 
+One file of records is one stol's: a second stol started with the same
+`data` while the first runs does not start, and says so.
+
 A command still running when the stol stops is never run again. When the
 stol starts again over the same `data`, it says that command failed, so
 the record takes its `failed` way out, or is gone when the state writes

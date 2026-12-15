@@ -420,3 +420,46 @@ async fn stol_stop_with_stdin_ends_with_the_program_that_started_it() -> TestRes
     }
     Err(format!("outlived the program that started it (stol, command): {left:?}").into())
 }
+
+/// **`STOL-writer`.** A second stol started over the file another keeps its
+/// records in does not start, and says why in words; the first serves on.
+/// Once the first has ended, by a kill too, a stol starts over the file.
+#[tokio::test]
+async fn stol_writer_a_second_stol_over_one_file_does_not_start() -> TestResult {
+    let data = Scratch::new("shared-data");
+    let weave = Scratch::holding(
+        "shared-weave.json",
+        r#"{ "weavecode": 0.1, "start": "held", "state": { "held": {} } }"#,
+    )?;
+    let args = [
+        weave.0.as_os_str(),
+        "--port".as_ref(),
+        "0".as_ref(),
+        "--data".as_ref(),
+        data.0.as_os_str(),
+    ];
+    let (mut first, base) = listening(&args).await?;
+
+    let second = Command::new(env!("CARGO_BIN_EXE_stol"))
+        .args(args)
+        .kill_on_drop(true)
+        .output();
+    let second = tokio::time::timeout(Duration::from_secs(20), second).await??;
+    assert!(!second.status.success());
+    let stderr = String::from_utf8_lossy(&second.stderr);
+    let why = format!(
+        "stol: another stol is running with its records in {}",
+        data.0.display()
+    );
+    assert!(stderr.contains(&why), "{stderr}");
+
+    let posted = reqwest::Client::new()
+        .post(format!("{base}{RECORDS_PATH}"))
+        .json(&json!({}))
+        .send()
+        .await?;
+    assert_eq!(posted.status().as_u16(), 201);
+    first.kill().await?;
+    listening(&args).await?;
+    Ok(())
+}
