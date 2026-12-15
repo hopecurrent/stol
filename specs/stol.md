@@ -383,6 +383,11 @@ passed has a non-zero exit like any other; the engine has no other idea of a
 broken command. An exit MUST count only for the stay that started the
 command: once the record has left that stay, the exit is shown to nothing.
 
+**`STOL-restart`.** A command that was running when its host stopped MUST NOT
+be run again when a host starts over the same store. That host MUST say the
+command ended, failed, so that its record takes the way out written for that
+ending, or is gone (`STOL-gone`).
+
 **`STOL-take`.** A `take` MUST replace the record only on exit status 0. On
 any other status the record is as it was. The stol does the replacing; the
 command only prints.

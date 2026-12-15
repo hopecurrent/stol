@@ -118,6 +118,11 @@ does not start, and it says every fault it found.
 Nothing fails quietly. There is no fourth result that means "nothing
 happened".
 
+A command still running when the stol stops is never run again. When the
+stol starts again over the same `data`, it says that command failed, so
+the record takes its `failed` way out, or is gone when the state writes
+none (decision 0053). A weave that wants another try writes a way back.
+
 ## Where a stol runs
 
 A weave runs in each of these places; what differs is the threading. A

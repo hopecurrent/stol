@@ -1390,7 +1390,7 @@ impl Breaker {
 
 /// A store in memory one of whose writes fails when its [`Breaker`] says:
 /// that write ([`Keep::one_write`]) keeps nothing.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Flaky {
     kept: MemoryStore<Value>,
     breaker: Breaker,
