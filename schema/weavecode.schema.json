@@ -3,7 +3,6 @@
     "$defs": {
         "All": {
             "type": "object",
-            "description": "`!`: written, if only as `[]`. CUE refuses `{}` without it too, as\nincomplete; with it, the JSON Schema made from this file says so.",
             "additionalProperties": false,
             "properties": {
                 "all": {
@@ -35,7 +34,7 @@
             ]
         },
         "Compare": {
-            "description": "A comparison takes a field's name, then a value (decision 0020).",
+            "description": "A comparison takes a field's name, then a value.",
             "anyOf": [
                 {
                     "type": "object",
@@ -126,7 +125,7 @@
                     "$ref": "#/$defs/Name"
                 },
                 "say": {
-                    "description": "The name the stol says when this way out is taken (decision 0046).",
+                    "description": "The name the stol says when this way out is taken.",
                     "$ref": "#/$defs/SayName"
                 },
                 "when": {
@@ -140,11 +139,11 @@
         },
         "Duration": {
             "type": "string",
-            "description": "#Duration is a length of time: a whole number and ms, s, m, h or d, as\nin \"10m\" (read_duration).",
+            "description": "A length of time: a whole number and ms, s, m, h or d, as in \"10m\".",
             "pattern": "^[0-9]+(ms|s|m|h|d)$"
         },
         "Expr": {
-            "description": "#Expr is a condition (STOL-guard): an object with exactly one key.",
+            "description": "A condition: an object with exactly one key.",
             "anyOf": [
                 {
                     "$ref": "#/$defs/Field"
@@ -175,7 +174,7 @@
                     "$ref": "#/$defs/Name"
                 },
                 "say": {
-                    "description": "The name the stol says when this way out is taken (decision 0046).",
+                    "description": "The name the stol says when this way out is taken.",
                     "$ref": "#/$defs/SayName"
                 },
                 "when": {
@@ -213,7 +212,7 @@
                     "$ref": "#/$defs/Name"
                 },
                 "say": {
-                    "description": "The name the stol says when this way out is taken (decision 0046).",
+                    "description": "The name the stol says when this way out is taken.",
                     "$ref": "#/$defs/SayName"
                 },
                 "when": {
@@ -223,7 +222,14 @@
             },
             "required": [
                 "go"
-            ]
+            ],
+            "not": {
+                "required": [
+                    "when",
+                    "after"
+                ]
+            },
+            "description": "At most one condition: `when` or `after`, not both."
         },
         "Left": {
             "description": "On the left a string is the record's field of that name.",
@@ -237,7 +243,7 @@
             ]
         },
         "Line": {
-            "description": "#Line is a state's command: a string, the line to run, or a list, the\nprogram and each argument, never empty (decision 0020, point 7).",
+            "description": "A state's command: a string, the line to run, or a list, the program and each argument, never empty.",
             "anyOf": [
                 {
                     "type": "string"
@@ -258,10 +264,8 @@
         },
         "Name": {
             "type": "string",
-            "description": "#Name is a state's name: any string but the empty one, which the stol\nrefuses as an empty `from` or `to`.",
-            "not": {
-                "const": ""
-            }
+            "description": "A state's name: any string but the empty one.",
+            "minLength": 1
         },
         "Not": {
             "type": "object",
@@ -285,7 +289,7 @@
                     "$ref": "#/$defs/Name"
                 },
                 "say": {
-                    "description": "The name the stol says when this way out is taken (decision 0046).",
+                    "description": "The name the stol says when this way out is taken.",
                     "$ref": "#/$defs/SayName"
                 }
             },
@@ -295,7 +299,7 @@
         },
         "Query": {
             "type": "object",
-            "description": "STOL-query. What a `query` brought back.",
+            "description": "What a `query` brought back.",
             "additionalProperties": false,
             "properties": {
                 "query": {
@@ -308,7 +312,7 @@
             ]
         },
         "Rests": {
-            "description": "#Rests is a kind of rest (STOL-rests): the four, and no other.",
+            "description": "A kind of rest.",
             "enum": [
                 "finished",
                 "failed",
@@ -317,7 +321,7 @@
             ]
         },
         "Right": {
-            "description": "On the right anything is a value written as itself, except an object\nwhose one key is `field` or `query`, which is that block, and one whose\none key is `value`, which is not read.",
+            "description": "On the right anything is a value written as itself, except an object whose one key is `field` or `query`, which is that block, and one whose one key is `value`, which is not read.",
             "anyOf": [
                 {
                     "type": "null"
@@ -349,9 +353,9 @@
                     "type": "object",
                     "additionalProperties": true,
                     "properties": {
-                        "field": true,
-                        "query": true,
-                        "value": true
+                        "field": false,
+                        "query": false,
+                        "value": false
                     },
                     "maxProperties": 1
                 }
@@ -359,7 +363,7 @@
         },
         "SayName": {
             "type": "string",
-            "description": "#SayName is a name a weave may say (decision 0046, point 13): not empty,\nand with no `.`, so that it is never an event's `type`.",
+            "description": "A name a weave may say: not empty, and with no `.`, so that it is never an event's `type`.",
             "pattern": "^[^.]+$"
         },
         "Sides": {
@@ -377,7 +381,7 @@
         },
         "State": {
             "type": "object",
-            "description": "#State is one state: at most one command, under its verb, and its ways\nout, a list under `move`, top rung first.",
+            "description": "One state: at most one command, under its verb, and its ways out, a list under `move`, top rung first.",
             "additionalProperties": false,
             "properties": {
                 "move": {
@@ -392,7 +396,7 @@
                     "$ref": "#/$defs/Line"
                 },
                 "rests": {
-                    "description": "That a record held in the state has come to rest there, and which\nkind of rest it is. Not beside a command: `_faults` refuses that.",
+                    "description": "That a record held in the state has come to rest there, and which kind of rest it is. Not beside a command.",
                     "$ref": "#/$defs/Rests"
                 },
                 "run": {
@@ -404,13 +408,13 @@
                     "$ref": "#/$defs/Line"
                 },
                 "why": {
-                    "description": "What the state is for, in one sentence (decision 0048).",
+                    "description": "What the state is for, in one sentence.",
                     "$ref": "#/$defs/Why"
                 }
             }
         },
         "Way": {
-            "description": "#Way is one way out (decision 0021). Exactly one of `go`, `otherwise`,\n`completed` and `failed` says where it goes; `go` may have `when` or\n`after` beside it, `completed` and `failed` may have `when`. Any may\nhave `say` (decision 0046); `event`, which decision 0039 wrote here, is\nrefused as a field not allowed.",
+            "description": "One way out. Exactly one of `go`, `otherwise`, `completed` and `failed` says where it goes.",
             "anyOf": [
                 {
                     "$ref": "#/$defs/Go"
@@ -428,22 +432,22 @@
         },
         "Why": {
             "type": "string",
-            "description": "#Why is one sentence that says what a weave or a state is for\n(STOL-why): not empty, with no control character, which is U+0000 to\nU+001F and U+007F to U+009F as the engine reads one, and at most 500\ncharacters. The engine's limit is 500 bytes: `_faults` in #Weave holds a\n`why` to that, and the JSON Schema made from this file cannot.",
+            "description": "One sentence that says what a weave or a state is for: no control character, and at most 500 bytes, which this schema counts as characters.",
             "maxLength": 500,
-            "pattern": "^[^\u0000-\u001f-]+$"
+            "pattern": "^[^\u0000-\u001f\u007f-\u009f]+$"
         }
     },
     "type": "object",
-    "description": "#Weave is a weave as the stol reads it.",
+    "description": "A weave, as a stol reads it.",
     "additionalProperties": false,
     "properties": {
         "$schema": {
             "type": "string",
-            "description": "Where an editor finds this file's JSON Schema, set aside (decision 0032)."
+            "description": "Where an editor finds this file's JSON Schema."
         },
         "says": {
             "type": "object",
-            "description": "Each name the weave may say, and the fields of the record it is said\nwith; `trace` the fields every one of the six carries (decision 0046).\n`event`, which decision 0039 wrote here, is refused as a field not\nallowed.",
+            "description": "Each name the weave may say, and the fields of the record it is said with; `trace` the fields every one of the six carries.",
             "additionalProperties": false,
             "patternProperties": {
                 "^[^.]+$": {
@@ -455,25 +459,25 @@
             }
         },
         "start": {
-            "description": "STOL-start. The state a record that comes in is placed in.",
+            "description": "The state a record that comes in is placed in.",
             "$ref": "#/$defs/Name"
         },
         "state": {
             "type": "object",
-            "description": "Each state, its command and its ways out. A state that a way out\ngoes to is a state of the stol even when it is not written here.\nA state's name is any string but the empty one, held here by a\nregular expression and not by #Name, so that the JSON Schema made\nfrom this file (schema/make) keeps each state's shape: `cue def --out\njsonschema` drops a pattern that is a definition.",
-            "additionalProperties": false,
-            "patternProperties": {
-                "[\\s\\S]": {
-                    "$ref": "#/$defs/State"
-                }
+            "description": "Each state, its command and its ways out. A state that a way out goes to is a state of the stol even when it is not written here.",
+            "propertyNames": {
+                "$ref": "#/$defs/Name"
+            },
+            "additionalProperties": {
+                "$ref": "#/$defs/State"
             }
         },
         "weavecode": {
-            "description": "The weavecode version, required; only 0.1 is read (decision 0039, point 17).",
+            "description": "The weavecode version, required.",
             "const": 0.1
         },
         "why": {
-            "description": "What the weave is for, in one sentence (decision 0048, point 9).",
+            "description": "What the weave is for, in one sentence.",
             "$ref": "#/$defs/Why"
         }
     },

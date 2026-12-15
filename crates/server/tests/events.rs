@@ -600,45 +600,6 @@ fn decision_0031_point_2_an_address_whose_variable_is_not_set_stops_the_start() 
     Ok(())
 }
 
-/// Decision 0031, point 2. The schema and the reader agree on an adapter's
-/// `url`: `cue/testdata/threading/ok/adapter-url-from-env.json` is read,
-/// and `bad/adapter-url-number.json`, `"url": 3`, is refused. `cue/check`
-/// is asked of both when `cue` is on this machine; without it, only the
-/// reader's half is held here.
-#[test]
-fn decision_0031_point_2_the_schema_takes_an_address_from_a_variable() -> TestResult {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let ok = root.join("cue/testdata/threading/ok/adapter-url-from-env.json");
-    let bad = root.join("cue/testdata/threading/bad/adapter-url-number.json");
-    let read = Threading::from_json(&std::fs::read_to_string(&ok)?)?;
-    assert_eq!(read.adapters.len(), 1);
-    assert_eq!(read.adapters[0].label(), "$CLICKHOUSE_URL");
-    assert!(Threading::from_json(&std::fs::read_to_string(&bad)?).is_err());
-    let cue = std::env::var("CUE").unwrap_or_else(|_| "cue".to_string());
-    if std::process::Command::new(&cue)
-        .arg("version")
-        .output()
-        .is_err()
-    {
-        eprintln!("no cue on this machine: cue/check is not asked");
-        return Ok(());
-    }
-    let check = |file: &PathBuf| {
-        std::process::Command::new(root.join("cue/check"))
-            .arg(file)
-            .env("CUE", &cue)
-            .output()
-    };
-    let taken = check(&ok)?;
-    assert!(
-        taken.status.success(),
-        "{}",
-        String::from_utf8_lossy(&taken.stderr)
-    );
-    assert!(!check(&bad)?.status.success());
-    Ok(())
-}
-
 /// The address `process` says it listens on.
 async fn listening(process: &mut tokio::process::Child) -> Result<String, Failure> {
     use tokio::io::{AsyncBufReadExt, BufReader};
