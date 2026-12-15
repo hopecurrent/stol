@@ -388,6 +388,11 @@ be run again when a host starts over the same store. That host MUST say the
 command ended, failed, so that its record takes the way out written for that
 ending, or is gone (`STOL-gone`).
 
+**`STOL-stop-with-stdin`.** A stol started with `--stop-with-stdin` MUST
+stop when its standard input closes, as it stops at a request to terminate:
+no command it was running outlives it. A stol started without it MUST NOT
+read its standard input.
+
 **`STOL-take`.** A `take` MUST replace the record only on exit status 0. On
 any other status the record is as it was. The stol does the replacing; the
 command only prints.

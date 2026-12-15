@@ -51,6 +51,7 @@ fn cli(weave: Option<&str>) -> Cli {
         run: leaves(),
         weave_alone: None,
         _old_draft: None,
+        stop_with_stdin: false,
     }
 }
 

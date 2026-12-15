@@ -337,3 +337,86 @@ async fn stol_restart_a_command_running_when_the_stol_was_killed_has_failed() ->
     assert_eq!(std::fs::read_to_string(&ran.0)?, "ran\n");
     Ok(())
 }
+
+/// **`STOL-stop-with-stdin`.** A program starts a stol with
+/// `--stop-with-stdin` and a pipe to it, and is killed outright, so it can
+/// send no signal: the stol ends all the same, and so does the command it
+/// was running. Without the flag a stol outlives the end of its standard
+/// input: every other test here runs one so.
+#[tokio::test]
+async fn stol_stop_with_stdin_ends_with_the_program_that_started_it() -> TestResult {
+    let ids = Scratch::new("parent-ids");
+    let pipe = Scratch::new("parent-pipe");
+    let weave = Scratch::holding(
+        "parent-weave.json",
+        &json!({
+            "weavecode": 0.1,
+            "start": "asked",
+            "state": {
+                "asked": {
+                    "run": format!("sleep 60 & echo $! >>'{}'; wait", ids.0.display()),
+                    "move": [{ "completed": "answered" }]
+                },
+                "answered": {}
+            }
+        })
+        .to_string(),
+    )?;
+    // The program that starts the stol: a shell that holds the pipe's other
+    // end, says the stol's process ID and waits.
+    let script = r#"mkfifo "$2"
+        "$1" "$3" --port 0 --stop-with-stdin <"$2" &
+        exec 3>"$2"
+        echo "process $!"
+        wait"#;
+    let mut parent = Command::new("sh")
+        .args(["-c", script, "sh", env!("CARGO_BIN_EXE_stol")])
+        .args([&pipe.0, &weave.0])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let stdout = parent.stdout.take().ok_or("the process has no stdout")?;
+    let mut lines = BufReader::new(stdout).lines();
+    let (mut stol, mut base) = (None, None);
+    while stol.is_none() || base.is_none() {
+        let line = lines.next_line().await?.ok_or("the stol never listened")?;
+        if let Some(id) = line.strip_prefix("process ") {
+            stol = Some(id.parse::<i32>()?);
+        } else if let Some((_, url)) = line.split_once(" listening on ") {
+            base = Some(url.to_string());
+        }
+    }
+    let (stol, base) = (stol.ok_or("no process")?, base.ok_or("no address")?);
+
+    reqwest::Client::new()
+        .post(format!("{base}{RECORDS_PATH}"))
+        .json(&json!({}))
+        .send()
+        .await?;
+    let mut sleeping = None;
+    for _ in 0..2_000 {
+        let written = std::fs::read_to_string(&ids.0).unwrap_or_default();
+        if written.ends_with('\n') {
+            sleeping = written.trim().parse::<i32>().ok();
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let sleeping = sleeping.ok_or("the command never started")?;
+    assert!(alive(stol) && alive(sleeping));
+
+    parent.kill().await?;
+
+    for _ in 0..2_000 {
+        if !alive(stol) && !alive(sleeping) {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let left = (alive(stol), alive(sleeping));
+    for id in [stol, sleeping] {
+        let _ = kill(Pid::from_raw(id), Signal::SIGKILL);
+    }
+    Err(format!("outlived the program that started it (stol, command): {left:?}").into())
+}

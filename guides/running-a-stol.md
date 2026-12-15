@@ -55,6 +55,13 @@ A host listens on `127.0.0.1` unless it is told another address: anyone
 who can reach the port can post a record, and so have a command run.
 `--listen 0.0.0.0` listens on every interface.
 
+### A stol an app starts
+
+A program that starts a stol passes `--stop-with-stdin`, gives it a pipe as
+its standard input, and holds the other end open. When that end closes,
+because the program closed it, ended or was killed, the stol stops as it
+does when told to terminate, and kills the commands it was running.
+
 ## What a stol serves
 
 | request | what it does |
