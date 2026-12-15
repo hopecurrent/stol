@@ -30,11 +30,8 @@ Each crate holds one thing (decision 0034).
 - **`scripts/setup`** — run once on a new machine: it installs what `./check`,
   `cue/check`, the images and `wrangler dev` need (`--check` only says what is here).
 - **`./check`** — fmt, clippy with the workspace's denied lints, the crates'
-  documents with every link resolved, every test, and the coverage floor;
-  and it fails when more code in `crates/*/src` is written
-  twice than `quality/duplicates.md` allows (`scripts/duplicates`, with jscpd at
-  the version `scripts/setup` pins). This is what a commit passes before it is
-  pushed. Nothing else is a gate.
+  documents with every link resolved, every test, and the coverage floor.
+  This is what a commit passes before it is pushed. Nothing else is a gate.
 - Inner loop, seconds: `cargo check -p <crate>`, `cargo nextest run -p <crate>`.
   Never `--workspace` for a one-crate edit.
 - `cargo llvm-cov --workspace --summary-only` — the per-file table.
@@ -84,8 +81,8 @@ Each crate holds one thing (decision 0034).
   (the laptop, a Worker, the next one) is an adapter: it listens, keeps, runs,
   delivers and wakes, and decides nothing (`design/hosts.md`). Every place
   passes the one contract in `crates/host/tests/support/contract.rs`.
-  `./check` counts what is written twice; it does not see the same logic
-  written in other shapes (finding 127), so the contract is the proof.
+  The contract is the proof: nothing counts what is written twice (decision
+  0050).
 - **The words are the glossary's.** A new name for an old thing is a defect, not
   a nuance (`W-standard-term`, `doc-controlled-vocabulary`).
 

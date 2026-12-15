@@ -48,10 +48,9 @@ one host written twice. Now:
   2 MiB was 413 on the laptop only) and 130 (a Worker did not say again a
   never-started ending the store could not keep), were settled by 28.9:
   the limit is the host's, and the host says an unkept ending again itself.
-- **`./check` counts what is written twice** (`scripts/duplicates`,
-  jscpd pinned by `scripts/setup`) and fails above `quality/duplicates.md`.
-  It does not see the same logic in another shape (finding 127): the
-  contract is the proof.
+- `./check` counted what is written twice (28.1) until decision 0050 took
+  the count out: it did not see the same logic in another shape (finding
+  127). The contract is the proof.
 
 What a host does that changed is in `design/releases/v0.1.0-rc.1.md`,
 "What changed when the host was written once".
@@ -201,8 +200,7 @@ What a host does, on a laptop and on a Worker alike unless said:
   every way out, 24.18), `stol lsp`, `stol dash <threading>…`, which reads
   history from the file adapter or from ClickHouse as a reader,
   `CLICKHOUSE_READER_USER` and `CLICKHOUSE_READER_KEY` (30.2, #287). `./check`
-  checks and draws every example weave, runs `cue/check --test` (24.16),
-  and fails when what is written twice across the crates rises (28.1).
+  checks and draws every example weave, runs `cue/check --test` (24.16).
 - `examples/issues/` is the easy example; `examples/weaves/dev.stol.json`
   with `examples/dev.json` the other. `examples/intake/` is the older
   example, written with `query`.

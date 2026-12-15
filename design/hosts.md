@@ -90,10 +90,8 @@ A Worker runs no command (decision 0045): the seven cases that run one
 weave, every command named, and runs the other nine over the same weave
 without its states that have a command (`contract::without_commands`).
 
-`./check` counts the code in `crates/*/src` written twice, and fails when
-the count is above `quality/duplicates.md`. It does not see the same logic
-written in other shapes (finding 127), so the contract, not the count, is
-what shows two places agree.
+The contract is what shows two places agree. Nothing counts code written
+twice (decision 0050).
 
 ## Adding a place
 
@@ -137,8 +135,8 @@ none of the host:
    `contract::names()`, whole, as the other two do. A place that does not
    pass is not a host. A case it cannot pass yet runs ignored, naming a
    finding.
-9. `./check` green, the count of what is written twice no higher. A line
-   it shares with another place belongs in `stol-host`.
+9. `./check` green. A line it shares with another place belongs in
+   `stol-host`.
 
 ## What the host does when a step produces an effect
 
