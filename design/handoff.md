@@ -486,7 +486,7 @@ workers under `.claude/worktrees/agent-a7b3dd2a61c3ad241` and
 `agent-a8bbb337184717f54`. The main checkout was left on the merged
 branch `docs/24-briefs`.
 
-On the new machine the clone is `<home>/hopecurrent/loom2`, with
+On the new machine the clone is `hopecurrent/loom2` under the home folder, with
 `origin` at `hopecurrent/stoe`, and `cargo` is under
 `/opt/homebrew/opt/rustup/bin`.
 
