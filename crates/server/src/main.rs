@@ -227,9 +227,8 @@ enum Tool {
     /// name: its health, whether it runs the weave here, and its drawing
     /// with the records held in each state, asked again every few seconds.
     /// It asks each stol, with its token, and changes nothing on any.
-    /// What happened it reads from where each stol's adapters wrote it:
-    /// ClickHouse as the reader `CLICKHOUSE_READER_USER` and
-    /// `CLICKHOUSE_READER_KEY` hold.
+    /// What happened it reads from where `--events` says: ClickHouse as the
+    /// reader `CLICKHOUSE_READER_USER` and `CLICKHOUSE_READER_KEY` hold.
     Dash {
         /// Each stol's threading: where it listens, its token's variable,
         /// its weave.
@@ -238,10 +237,11 @@ enum Tool {
         /// The port to serve the page on.
         #[arg(short = 'p', long = "port", default_value_t = dash::DASH_PORT)]
         port: u16,
-        /// The file each stol's events are read from, over the one its
-        /// file adapter writes.
-        #[arg(long = "events", value_name = "FILE")]
-        events: Option<PathBuf>,
+        /// Where the stols' events are kept: the file a file adapter
+        /// appends to, or the address of a ClickHouse, `https://host:port`.
+        /// May be given more than once.
+        #[arg(long = "events", value_name = "FILE or ADDRESS")]
+        events: Vec<String>,
     },
 }
 
@@ -279,7 +279,7 @@ fn main() -> ExitCode {
             threadings,
             port,
             events,
-        }) => dash::serve(&threadings, port, events.as_deref()),
+        }) => dash::serve(&threadings, port, &events),
         None => match run(cli, |_| told_to_stop()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

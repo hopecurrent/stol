@@ -26,14 +26,13 @@
 //! (item 24.18), and laid out as SVG inside the binary, as
 //! `stol graph --format svg` lays it out.
 //!
-//! What happened is read from where the stol's adapters wrote it, never
-//! from the stol (decision 0023, point 3; decision 0026, point 6; item
-//! 24.14): the file `adapters/append-to-file` appends to, and ClickHouse's
-//! `stol_events` (`adapters/clickhouse/migrations`), at the adapter's
-//! address and asked as a reader, its user in [`READER_USER`] and its key
-//! in [`READER_KEY`] (decision 0037; finding 134). The adapter's own
-//! headers are a writer's, which may not read, and are not sent. Neither
-//! an adapter's address, a header nor the reader's key reaches the page.
+//! What happened is read from where `--events` says the stol's adapters
+//! wrote it, never from the stol (decision 0023, point 3; decision 0026,
+//! point 6; decision 0052): a file `adapters/append-to-file` appends to, or
+//! a ClickHouse's `stol_events` (`adapters/clickhouse/migrations`), asked as
+//! a reader, its user in [`READER_USER`] and its key in [`READER_KEY`]
+//! (decision 0037; finding 134). Neither ClickHouse's address nor the
+//! reader's key reaches the page.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek, SeekFrom};
@@ -53,7 +52,6 @@ use serde_json::Value;
 use stol_engine::define::Weave;
 use stol_host::event::rfc3339;
 use stol_host::serve::sha256;
-use stol_host::threading::{Adapter, AdapterTo};
 use stol_server::threading::{self, DEFAULT_LISTEN, DEFAULT_PORT};
 use stol_tools::graph::Drawing;
 
@@ -67,7 +65,8 @@ pub(crate) const EVERY_SECONDS: u64 = 3;
 /// How many of a stol's records, those waiting longest, are shown.
 pub(crate) const LONGEST: usize = 5;
 
-/// How many of a stol's events, the newest, are shown from each adapter.
+/// How many of a stol's events, the newest, are shown from each place they
+/// are kept.
 pub(crate) const RECENT: usize = 20;
 
 /// How much of the end of an events file is read, in bytes: more than
@@ -111,22 +110,18 @@ struct Watched {
     /// The weave's file on this machine, found beside the threading as a
     /// host finds it ([`threading::beside`]).
     weave: PathBuf,
-    /// Where its adapters keep what happened, those the dashboard can read,
-    /// in the order the threading lists them.
-    kept: Vec<Kept>,
 }
 
-/// Where an adapter keeps a stol's events, as the dashboard reads them.
+/// Where events are kept, as `--events` names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Kept {
     /// The file `adapters/append-to-file` appends to.
     File(PathBuf),
-    /// ClickHouse, at `base`: the adapter's address with no path, query or
-    /// user, or why it could not be read from the variable that holds it
-    /// (decision 0031, point 2). Asked as `reader`, the user and key read
-    /// from [`READER_USER`] and [`READER_KEY`], or which is not set.
+    /// ClickHouse, at `base`, its address. Asked as `reader`, the user and
+    /// key read from [`READER_USER`] and [`READER_KEY`], or which is not
+    /// set.
     ClickHouse {
-        base: Result<reqwest::Url, String>,
+        base: reqwest::Url,
         reader: Result<Reader, String>,
     },
 }
@@ -151,6 +146,8 @@ impl std::fmt::Debug for Reader {
 #[derive(Debug)]
 struct Dash {
     stols: Vec<Watched>,
+    /// Where the events of every stol are read from, in the order named.
+    kept: Vec<Kept>,
     client: reqwest::Client,
 }
 
@@ -178,12 +175,12 @@ struct Seen {
     /// The weave drawn as SVG with the counts in it: `svg`, or the
     /// `faults` it was not drawn for.
     drawing: Value,
-    /// What happened, from each adapter the dashboard can read, in the
-    /// order the threading lists them: empty when there is none.
+    /// What happened, from each place `--events` names, in that order:
+    /// empty when it names none.
     history: Vec<History>,
 }
 
-/// What one adapter says happened to a stol, as `GET /stols` says it.
+/// What one place says happened to a stol, as `GET /stols` says it.
 #[derive(Debug, Serialize, PartialEq)]
 struct History {
     /// `file` or `clickhouse`.
@@ -220,19 +217,20 @@ struct Waiting {
     due: Option<String>,
 }
 
-/// `stol dash <threading>… [--port N] [--events FILE]`: learn each stol
-/// from its threading, serve the page on `127.0.0.1:<port>`, and stop when
-/// the process is told to. `events`, when given, is the file each stol's
-/// events are read from, over what its threading says. A threading that
-/// cannot be read, or names no weave, refuses the start, with the reason
-/// on stderr, and exits 1.
-pub(crate) fn serve(threadings: &[PathBuf], port: u16, events: Option<&Path>) -> ExitCode {
+/// `stol dash <threading>… [--port N] [--events <file or address>]…`: learn
+/// each stol from its threading, serve the page on `127.0.0.1:<port>`, and
+/// stop when the process is told to. `events` is each place the stols'
+/// events are read from. A threading that cannot be read, or names no
+/// weave, refuses the start, as does an address that is not one, with the
+/// reason on stderr, and exits 1.
+pub(crate) fn serve(threadings: &[PathBuf], port: u16, events: &[String]) -> ExitCode {
     let lookup = |name: &str| std::env::var(name).ok();
     let stols: Result<Vec<Watched>, String> = threadings
         .iter()
-        .map(|threading| watched(threading, lookup, events))
+        .map(|threading| watched(threading, lookup))
         .collect();
-    match stols.and_then(|stols| listen(stols, port)) {
+    let kept: Result<Vec<Kept>, String> = events.iter().map(|named| kept(named, lookup)).collect();
+    match stols.and_then(|stols| listen(stols, kept?, port)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("stol: {error}");
@@ -244,7 +242,7 @@ pub(crate) fn serve(threadings: &[PathBuf], port: u16, events: Option<&Path>) ->
 /// Serve the dashboard for `stols` on `127.0.0.1:<port>` until the process
 /// is told to stop.
 #[tokio::main]
-async fn listen(stols: Vec<Watched>, port: u16) -> Result<(), String> {
+async fn listen(stols: Vec<Watched>, kept: Vec<Kept>, port: u16) -> Result<(), String> {
     let client = reqwest::Client::builder()
         .timeout(PATIENCE)
         .build()
@@ -253,7 +251,11 @@ async fn listen(stols: Vec<Watched>, port: u16) -> Result<(), String> {
     for stol in &stols {
         println!("dash: {} is at {}", stol.threading, stol.base);
     }
-    let dash = Arc::new(Dash { stols, client });
+    let dash = Arc::new(Dash {
+        stols,
+        kept,
+        client,
+    });
     let app = Router::new()
         .route("/", get(page))
         .route("/stols", get(stols_now))
@@ -274,16 +276,9 @@ async fn listen(stols: Vec<Watched>, port: u16) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-/// The stol the threading at `path` says, its token, its adapters'
-/// addresses and ClickHouse's reader read by `lookup`; its events read from `events` when given.
-fn watched(
-    path: &Path,
-    lookup: impl Fn(&str) -> Option<String>,
-    events: Option<&Path>,
-) -> Result<Watched, String> {
+/// The stol the threading at `path` says, its token read by `lookup`.
+fn watched(path: &Path, lookup: impl Fn(&str) -> Option<String>) -> Result<Watched, String> {
     let document = threading::read(path).map_err(|error| error.to_string())?;
-    let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
-    let kept = kept(&document.adapters, &folder, events, &lookup);
     let Some(weave) = document.weave else {
         return Err(format!(
             "{}: the threading names no weave (\"weave\")",
@@ -305,50 +300,24 @@ fn watched(
         named,
         token,
         weave: PathBuf::from(weave),
-        kept,
     })
 }
 
-/// Where `adapters`, listed in a threading in `folder`, keep the events,
-/// those the dashboard can read, each once: a file adapter's file, over
-/// which `events` stands when given, and ClickHouse. With `events` given
-/// and no file adapter listed, the file is read all the same.
-fn kept(
-    adapters: &[Adapter],
-    folder: &Path,
-    events: Option<&Path>,
-    lookup: impl Fn(&str) -> Option<String>,
-) -> Vec<Kept> {
-    let mut kept = Vec::new();
-    for adapter in adapters {
-        let one = match &adapter.to {
-            AdapterTo::Command(line) => file_of(line).map(|file| {
-                Kept::File(events.map_or_else(|| folder.join(file), Path::to_path_buf))
-            }),
-            AdapterTo::Url { .. } => match adapter.url(&lookup) {
-                Ok(url) => url
-                    .as_deref()
-                    .and_then(clickhouse_of)
-                    .map(|base| Kept::ClickHouse {
-                        base: Ok(base),
-                        reader: reader(&lookup),
-                    }),
-                Err(why) => Some(Kept::ClickHouse {
-                    base: Err(format!("adapter {}: {why}", adapter.label())),
-                    reader: reader(&lookup),
-                }),
-            },
-        };
-        if let Some(one) = one.filter(|one| !kept.contains(one)) {
-            kept.push(one);
-        }
+/// Where `named`, what `--events` was given, says events are kept: a
+/// ClickHouse at an address that begins `http://` or `https://`, its reader
+/// read by `lookup`, or else a file.
+fn kept(named: &str, lookup: impl Fn(&str) -> Option<String>) -> Result<Kept, String> {
+    if !named.starts_with("http://") && !named.starts_with("https://") {
+        return Ok(Kept::File(PathBuf::from(named)));
     }
-    if let Some(events) = events
-        && !kept.iter().any(|one| matches!(one, Kept::File(_)))
-    {
-        kept.insert(0, Kept::File(events.to_path_buf()));
-    }
-    kept
+    // Only its scheme, host and port: the question is asked at the root.
+    let base = reqwest::Url::parse(named)
+        .and_then(|url| url.join("/"))
+        .map_err(|error| format!("--events: not an address: {error}"))?;
+    Ok(Kept::ClickHouse {
+        base,
+        reader: reader(lookup),
+    })
 }
 
 /// The reader ClickHouse is asked as, its user and key read by `lookup`
@@ -372,55 +341,6 @@ fn reader(lookup: impl Fn(&str) -> Option<String>) -> Result<Reader, String> {
             }
         )),
     }
-}
-
-/// The file the command line `line` appends events to, when it runs
-/// `adapters/append-to-file`: `STOL_EVENTS_FILE` as the line sets it before
-/// the command, else `events.jsonl`. None for any other command. The line
-/// is read as words split at spaces, an assignment's value unquoted.
-fn file_of(line: &str) -> Option<String> {
-    let mut file = "events.jsonl".to_string();
-    let mut words = line.split_whitespace().skip_while(|word| *word == "env");
-    loop {
-        let word = words.next()?;
-        match word.split_once('=') {
-            Some((name, value)) if !name.is_empty() && !name.contains('/') => {
-                if name == "STOL_EVENTS_FILE" {
-                    file = unquoted(value).to_string();
-                }
-            }
-            _ => {
-                let program = unquoted(word);
-                return (Path::new(program).file_name()? == "append-to-file").then_some(file);
-            }
-        }
-    }
-}
-
-/// `word` without the quotes around it, when it has a pair.
-fn unquoted(word: &str) -> &str {
-    ['\'', '"']
-        .iter()
-        .find_map(|quote| word.strip_prefix(*quote)?.strip_suffix(*quote))
-        .unwrap_or(word)
-}
-
-/// The address ClickHouse is asked at, when `url` is where events are
-/// inserted into `stol_events`: its scheme, host and port, nothing else.
-fn clickhouse_of(url: &str) -> Option<reqwest::Url> {
-    let mut base = reqwest::Url::parse(url).ok()?;
-    let inserts = base
-        .query_pairs()
-        .any(|(name, value)| name == "query" && value.to_ascii_lowercase().contains("stol_events"));
-    if !inserts {
-        return None;
-    }
-    base.set_query(None);
-    base.set_fragment(None);
-    base.set_path("/");
-    base.set_username("").ok()?;
-    base.set_password(None).ok()?;
-    Some(base)
 }
 
 /// The address a stol listening on `listen` and `port` is asked at: one
@@ -447,8 +367,8 @@ async fn stols_now(State(dash): State<Arc<Dash>>) -> Json<Vec<Seen>> {
         .stols
         .iter()
         .map(|stol| {
-            let (client, stol) = (dash.client.clone(), stol.clone());
-            tokio::spawn(async move { see(&client, &stol).await })
+            let (dash, stol) = (dash.clone(), stol.clone());
+            tokio::spawn(async move { see(&dash.client, &stol, &dash.kept).await })
         })
         .collect();
     let mut seen = Vec::with_capacity(asking.len());
@@ -462,9 +382,9 @@ async fn stols_now(State(dash): State<Arc<Dash>>) -> Json<Vec<Seen>> {
     Json(seen)
 }
 
-/// One stol as it is now: its health, its weave here, what it holds, and
-/// the drawing with the counts in it.
-async fn see(client: &reqwest::Client, stol: &Watched) -> Seen {
+/// One stol as it is now: its health, its weave here, what it holds, the
+/// drawing with the counts in it, and what `kept` says happened to it.
+async fn see(client: &reqwest::Client, stol: &Watched, kept: &[Kept]) -> Seen {
     let (health, records) = tokio::join!(health(client, stol), held(client, stol));
     let text = std::fs::read(&stol.weave);
     let held = match &records {
@@ -507,8 +427,8 @@ async fn see(client: &reqwest::Client, stol: &Watched) -> Seen {
         .flatten()
         .filter_map(|record| record.get("id").and_then(Value::as_str))
         .collect();
-    let mut history = Vec::with_capacity(stol.kept.len());
-    for kept in &stol.kept {
+    let mut history = Vec::with_capacity(kept.len());
+    for kept in kept {
         history.push(happened(client, kept, &source, &holds).await);
     }
     Seen {
@@ -604,11 +524,11 @@ fn from_file(path: &Path, source: &str) -> Result<Vec<Value>, String> {
 /// the key is in what is said when it fails.
 async fn from_clickhouse(
     client: &reqwest::Client,
-    base: &Result<reqwest::Url, String>,
+    base: &reqwest::Url,
     reader: &Result<Reader, String>,
     source: &str,
 ) -> Result<Vec<Value>, String> {
-    let mut url = base.as_ref().map_err(Clone::clone)?.clone();
+    let mut url = base.clone();
     let reader = reader.as_ref().map_err(Clone::clone)?;
     url.query_pairs_mut()
         .append_pair("query", NEWEST)

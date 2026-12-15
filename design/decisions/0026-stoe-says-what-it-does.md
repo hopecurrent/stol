@@ -4,6 +4,7 @@ Date: 2026-12-10. Decided by the owner. Supersedes the part of decision
 0025 that put `loom check` after the first deploy. Adds to decisions 0023
 and 0025. Superseded in part by decision 0028 (point 3,
 its second sentence). How the schema of point 7 is made is decision 0051's.
+Superseded in part by decision 0052 (where `sto dash` finds the events).
 
 A loom today says almost nothing to a person. From outside there is the
 manifest, `GET /held`, and `curl` with a token. The owner: "communication
@@ -67,7 +68,8 @@ got no UX really."
 - `sto dash` is given threadings, as a host is: from each it learns the
   loom's address, its token's environment variable, and its adapters, and
   so where its events are. It reads the file adapter's file and
-  ClickHouse, the two adapters of item 23.11.
+  ClickHouse, the two adapters of item 23.11. (Where the events are:
+  superseded by decision 0052, `--events` says it.)
 - `sto dash` listens on `127.0.0.1`, as a host does, and asks each loom
   again every few seconds. Watching is still put off (decision 0023).
 - A record on the page links to its log, `GET /records/{id}`.
