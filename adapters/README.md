@@ -157,7 +157,7 @@ is held as the key is (decision 0031): each is set where the host runs, on a lap
 its environment and on a Worker as a secret, and neither is written in the
 threading or in this repository. A host never says the address: where it
 names the adapter, in a refusal to start, in a line for a post that
-failed, or in `stol dash`, it says `$CLICKHOUSE_URL`. An address written
+failed, it says `$CLICKHOUSE_URL`. An address written
 out in the threading, `"url": "https://…"`, still works, and is said up to
 its query, as before. A variable named and not set stops the start, and
 the host says which.
@@ -169,9 +169,10 @@ GRANT INSERT ON default.stol_events TO stol_writer_a;
 
 ### Reading it back: `stol dash`
 
-`stol dash` shows a stol's newest events from ClickHouse at the adapter's
-address, its scheme, host and port only. It reads as a reader, never with
-the adapter's headers, which are a writer's and may not read. The reader
+`stol dash threading.json --events "$CLICKHOUSE_ENDPOINT"` shows a stol's
+newest events from that ClickHouse; `--events events.jsonl` shows them from
+the file `append-to-file` writes. It reads ClickHouse as a reader, never as
+the adapter's writer, which may not read. The reader
 is held in two variables where `stol dash` runs, the two lines
 `setup credentials reader` writes:
 

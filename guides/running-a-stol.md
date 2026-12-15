@@ -102,7 +102,8 @@ its weave never says, and `stol check --host` says both.
 
 `stol dash <threading>…` serves one page on `127.0.0.1:3001` that shows
 each stol's health, its drawing with the records in each state, a record's
-log, and what happened. It reads ClickHouse as the reader
+log, and, when `--events` names an events file or the address of a
+ClickHouse, what happened. It reads ClickHouse as the reader
 `CLICKHOUSE_READER_USER` and `CLICKHOUSE_READER_KEY` hold
 ([`adapters/README.md`](../adapters/README.md)).
 
