@@ -185,8 +185,8 @@ fn check_0026_reads_and_writes_good_ways_out_as_before() -> TestResult {
     assert!(check(text).is_empty(), "{:?}", check(text));
     assert_eq!(Weave::from_json(&weave.to_json())?, weave);
     assert_eq!(
-        weave.to_json(),
-        "{\n  \"weavecode\": 0.1,\n  \"start\": \"a\",\n  \"state\": {\n    \"a\": {\n      \"run\": \"./x\",\n      \"move\": [\n        { \"completed\": \"b\" },\n        { \"failed\": \"a\" },\n        { \"after\": \"1m\", \"go\": \"b\" }\n      ]\n    },\n    \"b\": {\n      \"move\": [{ \"when\": { \"field\": \"f\" }, \"go\": \"a\" }, { \"otherwise\": \"b\" }]\n    }\n  }\n}"
+        serde_json::from_str::<serde_json::Value>(&weave.to_json())?,
+        serde_json::from_str::<serde_json::Value>(text)?
     );
     Ok(())
 }

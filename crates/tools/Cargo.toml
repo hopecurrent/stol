@@ -14,3 +14,6 @@ stol-core = { workspace = true }
 stol-engine = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# The weave with the bytes each key and value is at, which serde_json does
+# not keep: `check` places a fault by them.
+jsonc-parser = { workspace = true }
