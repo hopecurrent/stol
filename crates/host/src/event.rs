@@ -393,16 +393,19 @@ impl Event {
 }
 
 /// **`STOL-gone`.** The one line a host writes of a record that is
-/// `gone`, with the state it left: nothing else of it is kept. A record
-/// deleted is said so (`STOL-delete`).
+/// `gone`: the ID it was held under and the state it left, as nothing else
+/// of it is kept. A record deleted is said so (`STOL-delete`).
 #[must_use]
 pub fn gone_line(gone: &Gone) -> String {
     if gone.reason == Reason::Deleted {
-        return format!("stol: a record in {:?} was deleted and is gone", gone.from);
+        return format!(
+            "stol: record {:?} in {:?} was deleted and is gone",
+            gone.id, gone.from
+        );
     }
     format!(
-        "stol: a record left {:?} for nowhere and is gone",
-        gone.from
+        "stol: record {:?} left {:?} for nowhere and is gone",
+        gone.id, gone.from
     )
 }
 

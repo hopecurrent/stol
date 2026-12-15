@@ -304,7 +304,7 @@ fn stol_delete_a_record_is_gone_and_said_deleted() -> TestResult {
     );
     assert_eq!(
         host.log(),
-        ["stol: a record in \"asking\" was deleted and is gone"]
+        ["stol: record \"1\" in \"asking\" was deleted and is gone"]
     );
     assert!(host.stops().is_empty());
     assert_eq!(ask(&mut host, &Request::get("/records/1"), 2_000).0, 404);

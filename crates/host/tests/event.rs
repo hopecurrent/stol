@@ -309,7 +309,7 @@ fn stol_gone_is_one_line_with_the_state_it_left() {
     };
     assert_eq!(
         gone_line(&gone),
-        r#"stol: a record left "done" for nowhere and is gone"#
+        r#"stol: record "a" left "done" for nowhere and is gone"#
     );
 }
 
