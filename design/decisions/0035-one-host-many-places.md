@@ -3,7 +3,7 @@
 Date: 2026-12-11. Decided by the owner: asked whether both proposals
 below stand and whether to mark this decided, commit it and start 28.1 to
 28.3, "Yes, go ahead". Adds to decisions 0012, 0013, 0029 and
-0034.
+0034. Superseded in part by decision 0050 (point 6).
 
 ## Context
 
@@ -79,7 +79,8 @@ through them.
 
 6. **`./check` counts what is written twice** between the crates, and
    fails when the count rises. It starts at what is there on the day it
-   is built and is lowered as the items of section 28 land.
+   is built and is lowered as the items of section 28 land. (Superseded
+   by decision 0050: nothing counts it.)
 
 ## Where the two hosts differ today, and what the one host does
 
