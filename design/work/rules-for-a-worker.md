@@ -1,6 +1,6 @@
 # Rules for a worker on section 23 (read all of it)
 
-Repository: /Users/dawn/hopecurrent/loom2 (GitHub hopecurrent/loom2). You work in your own git worktree on your own branch `work/<item>-<slug>`.
+Repository: the local clone of GitHub hopecurrent/loom2. You work in your own git worktree on your own branch `work/<item>-<slug>`.
 
 Read first: AGENTS.md, design/decisions/0025-before-the-first-deploy.md (and 0022 to 0024), design/glossary.md, and your brief in design/work/. The plan (roadmap/stol.md, section 23) wins over the brief.
 
