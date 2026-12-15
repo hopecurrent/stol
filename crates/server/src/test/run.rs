@@ -454,8 +454,10 @@ pub(super) fn run(weave: &Weave, name: &str, text: &str, case: &Case) -> Result<
         adapters: vec![stand_in(&parts.carry.said())],
         log_keep: LOG_KEEP,
     };
+    // The store in memory cannot fail.
+    let Ok(host) = Host::new(placed(parts, ENDPOINT)?, MemoryStore::new(), told);
     let mut place = Place {
-        host: Host::new(placed(parts, ENDPOINT)?, MemoryStore::new(), told),
+        host,
         case,
         now: 0,
         wake: None,

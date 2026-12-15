@@ -6,9 +6,11 @@ mod example;
 mod support;
 
 use std::error::Error;
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use serde_json::Value;
+use stol_engine::define::Weave;
 use stol_host::AsItStands;
 use stol_server::command::Leaves;
 use stol_server::http::{MANIFEST_PATH, RECORDS_PATH, SubmitError};
@@ -77,8 +79,13 @@ async fn stol_http_manifest_returns_200_with_every_manifest_field() -> TestResul
 /// words.
 #[tokio::test]
 async fn stol_http_held_a_store_that_cannot_be_read_replies_500() -> TestResult {
-    let parts = example::weave("dev")?
-        .parts("dev")
+    // No state has a command, so the start reads no record.
+    let parts = Weave::new()
+        .start("held")
+        .state("held")
+        .after(Duration::from_secs(3_600))
+        .go("held")
+        .parts("holds")
         .map_err(|errors| format!("{errors:?}"))?;
     let stol = stol::start_at(("127.0.0.1", 0), parts, Failing::unreadable(), config()).await?;
     let response = reqwest::Client::new()
@@ -94,6 +101,20 @@ async fn stol_http_held_a_store_that_cannot_be_read_replies_500() -> TestResult 
         Some("the disk failed")
     );
     stol.shutdown().await;
+    Ok(())
+}
+
+/// **`STOL-restart`.** A stol whose weave has a command does not start over
+/// records it cannot read: it could not say which commands were left
+/// running.
+#[tokio::test]
+async fn stol_restart_a_store_that_cannot_be_read_stops_the_start() -> TestResult {
+    let parts = example::weave("dev")?
+        .parts("dev")
+        .map_err(|errors| format!("{errors:?}"))?;
+    let started = stol::start_at(("127.0.0.1", 0), parts, Failing::unreadable(), config()).await;
+    let error = started.err().ok_or("the stol started")?;
+    assert_eq!(error.to_string(), "the disk failed");
     Ok(())
 }
 

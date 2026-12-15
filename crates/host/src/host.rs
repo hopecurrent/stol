@@ -51,10 +51,10 @@
 //! to be woken a second on, and at that wake says it again, before its
 //! step, until it is kept. So no place says an ending again itself: it
 //! hands each ending in once. What the host remembers it remembers in
-//! memory, and a host started again remembers none: a place that may stop
-//! between the failure and the wake, as a Durable Object may be evicted,
-//! loses such an ending unless something outside the host says it again
-//! (finding 136).
+//! memory. A host started again finds in its store each record whose
+//! command had not ended, and owes the ending of each as failed
+//! (**`STOL-restart`**, decision 0053): how such a command did end is lost,
+//! and that it ended is not.
 //!
 //! **A state's command** (`STOL-verb`, `STOL-exit`). A step also returns
 //! the commands it started, each with its number: the host says each to
@@ -187,6 +187,17 @@ pub struct Ran {
 }
 
 impl Ran {
+    /// **`STOL-restart`.** How a command ended whose host stopped while it
+    /// ran: nothing waited for it.
+    fn cut_off() -> Self {
+        Self {
+            end: End::Unwaited("the host stopped while it ran".to_string()),
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            timed_out: false,
+        }
+    }
+
     /// **`STOL-exit`.** How it ended, as a way out reads it
     /// ([`serve::exited`]).
     fn exited(&self) -> stol_core::Exited {
@@ -292,11 +303,11 @@ pub struct Host<R, S> {
     /// Each command started and not yet ended, by its number: what its
     /// ending is said with.
     running: BTreeMap<u64, Running>,
-    /// Each ending the store could not keep, by its command's number, to
-    /// say again at the next wake.
+    /// Each ending the store could not keep, and each the host before this
+    /// one never said, by its command's number, to say at the next wake.
     owed: BTreeMap<u64, Ran>,
-    /// The time to say the endings owed again at: a second after the last
-    /// was not kept.
+    /// The time to say the endings owed at: a second after the last was not
+    /// kept, or at once for those of the host before this one.
     again: Option<u64>,
     /// How many times the host has called `step`.
     steps: u64,
@@ -309,8 +320,37 @@ where
 {
     /// The host for `stol`, keeping its records in `store`, as `told`
     /// says. A store that already holds records is carried on with.
-    pub fn new(stol: Stol<R>, store: S, told: Told) -> Self {
-        Self {
+    ///
+    /// **`STOL-restart`.** A record the store holds with a command's number
+    /// is one whose command was running when the host before this one
+    /// stopped. That command is not run again and no place will say how it
+    /// ended, so the host owes its ending, failed, and says it at its first
+    /// wake, which it asks for at once ([`Host::sooner`]; decision 0053).
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    pub fn new(stol: Stol<R>, store: S, told: Told) -> Result<Self, S::Error> {
+        let mut running = BTreeMap::new();
+        // A stol with no command started none: its store is not read.
+        let held = if stol.commands().is_empty() {
+            Vec::new()
+        } else {
+            store.every_held()?
+        };
+        for held in held {
+            if let (Some(number), Some(command)) = (held.command, stol.command(&held.state)) {
+                let one = Running {
+                    id: held.id,
+                    from: held.state,
+                    line: command.line.clone(),
+                    began: held.since,
+                };
+                running.insert(number, one);
+            }
+        }
+        let owed: BTreeMap<u64, Ran> = running.keys().map(|of| (*of, Ran::cut_off())).collect();
+        Ok(Self {
             engine: Engine::new(stol, store),
             armed: None,
             token: told.token,
@@ -323,11 +363,11 @@ where
             log: Vec::new(),
             deliveries: Vec::new(),
             said: None,
-            running: BTreeMap::new(),
-            owed: BTreeMap::new(),
-            again: None,
+            running,
+            again: (!owed.is_empty()).then_some(0),
+            owed,
             steps: 0,
-        }
+        })
     }
 
     /// How many times the host has called `step`, a step that failed

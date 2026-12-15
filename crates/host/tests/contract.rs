@@ -68,7 +68,7 @@ impl Alone {
         };
         let breaker = Breaker::default();
         Ok(Self {
-            host: Host::new(stol, Flaky::new(breaker.clone()), told),
+            host: Host::new(stol, Flaky::new(breaker.clone()), told)?,
             breaker,
             clock: Clock::default(),
             running: Vec::new(),

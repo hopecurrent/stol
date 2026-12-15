@@ -17,7 +17,7 @@ use serde_json::json;
 use stol_host::AsItStands;
 use stol_server::http::RECORDS_PATH;
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 
 type TestResult = Result<(), Box<dyn Error + Send + Sync>>;
 
@@ -251,5 +251,89 @@ async fn stol_host_binary_runs_a_weave_and_its_leaves_folder() -> TestResult {
     let _ = std::fs::remove_dir_all(&folder);
 
     assert_eq!(states, ["green", "red"]);
+    Ok(())
+}
+
+/// The real binary run with `args`, and the address it says it listens on.
+async fn listening(
+    args: &[&std::ffi::OsStr],
+) -> Result<(Child, String), Box<dyn Error + Send + Sync>> {
+    let mut process = Command::new(env!("CARGO_BIN_EXE_stol"))
+        .args(args)
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let stdout = process.stdout.take().ok_or("the process has no stdout")?;
+    let mut lines = BufReader::new(stdout).lines();
+    loop {
+        let line = lines.next_line().await?.ok_or("the stol never listened")?;
+        if let Some((_, url)) = line.split_once(" listening on ") {
+            return Ok((process, url.to_string()));
+        }
+    }
+}
+
+/// **`STOL-restart`.** Decision 0053. A stol killed while a command ran,
+/// and started again over the same file, runs the command no second time
+/// and says it failed: the record takes its `failed` way out, its log says
+/// so, and a patch is taken again.
+#[tokio::test]
+async fn stol_restart_a_command_running_when_the_stol_was_killed_has_failed() -> TestResult {
+    let ran = Scratch::new("restart-ran");
+    let data = Scratch::new("restart-data");
+    let weave = Scratch::holding(
+        "restart-weave.json",
+        &json!({
+            "weavecode": 0.1,
+            "start": "asked",
+            "state": {
+                "asked": {
+                    "run": format!("echo ran >>'{}'; sleep 2", ran.0.display()),
+                    "move": [{ "completed": "answered" }, { "failed": "broken" }]
+                },
+                "answered": {}, "broken": {}
+            }
+        })
+        .to_string(),
+    )?;
+    let args = [
+        weave.0.as_os_str(),
+        "--port".as_ref(),
+        "0".as_ref(),
+        "--data".as_ref(),
+        data.0.as_os_str(),
+    ];
+    let client = reqwest::Client::new();
+
+    let (mut process, base) = listening(&args).await?;
+    let records = format!("{base}{RECORDS_PATH}");
+    client.post(&records).json(&json!({})).send().await?;
+    for _ in 0..2_000 {
+        if ran.0.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    process.kill().await?;
+
+    let (_process, base) = listening(&args).await?;
+    let record = format!("{base}{RECORDS_PATH}/1");
+    let mut held = serde_json::Value::Null;
+    for _ in 0..400 {
+        held = client.get(&record).send().await?.json().await?;
+        if held["state"] != "asked" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(held["state"], "broken", "{held}");
+    assert_eq!(held["log"][1]["reason"], "Failed", "{held}");
+    let patched = client
+        .patch(&record)
+        .json(&json!({ "seen": true }))
+        .send()
+        .await?;
+    assert_eq!(patched.status().as_u16(), 200);
+    assert_eq!(std::fs::read_to_string(&ran.0)?, "ran\n");
     Ok(())
 }

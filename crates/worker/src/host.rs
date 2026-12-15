@@ -236,8 +236,10 @@ impl<Q: Sql> Host<Q> {
             adapters,
             log_keep: config.log_keep,
         };
+        let host = shared::Host::new(stol, store, told)
+            .map_err(|error| format!("record store: {error}"))?;
         Ok(Self {
-            host: shared::Host::new(stol, store, told),
+            host,
             addresses: config.adapters.clone(),
         })
     }

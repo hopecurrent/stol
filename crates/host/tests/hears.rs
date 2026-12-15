@@ -77,7 +77,7 @@ fn stol_hears_answered_is_told_only_to_the_adapters_that_hear_it() -> TestResult
         adapters,
         log_keep: LOG_KEEP,
     };
-    let mut host: Host<Value, MemoryStore<Value>> = Host::new(stol()?, MemoryStore::new(), told);
+    let mut host: Host<Value, MemoryStore<Value>> = Host::new(stol()?, MemoryStore::new(), told)?;
     let mut post = Request::post("/records", json!({ "q": "why?" }).to_string());
     post.idempotency_key = Some("\"a\"".to_string());
     host.fetch(&post, 1_000);

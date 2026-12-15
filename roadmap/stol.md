@@ -787,7 +787,9 @@ it.
   <name>=<command>` stays, keyed by the line. 22.15, 22.16.
 - **R9.** A command still running when its host stops is not run again
   when the host starts. The state's `after` is the record's way out, and a
-  state with a command should write one. 22.15.
+  state with a command should write one. 22.15. Since decision 0053 the
+  host that starts says the command failed, so the record takes its way
+  out after a failure and waits for no `after`. 38.1.
 - **R10.** On a Worker, the container's way back to the loom's object
   stands as the host's own path. It carries a command's number and how it
   ended, never a record. 22.16.
@@ -1250,6 +1252,21 @@ showing them; where a forwarded record goes; a `rests` the stol acts
 on. **Not in this repository.** The design loop weave's repository and
 `hopecurrent/refine` write `why` and `rests` once their pin is past
 37.5; thread-flow reads both from `GET /weave`.
+
+## 38. A stol on a bad day (six items)
+
+An audit on 2026-12-14, at `ce5a2e9`, read what `stol --host` does on one
+person's machine, started by an app, when something stops, fills or fails.
+Each item is its own pull request, with the test that failed before it.
+
+| item | what | size | state | after | waits on |
+|---|---|---|---|---|---|
+| 38.1 | A host started again says that each command the last host left running has failed, so its record moves and can be patched (decision 0053) | XS | done | — | — |
+| 38.2 | A flag that stops the stol when its standard input closes, so it ends with the app that started it | XS | ready | — | — |
+| 38.3 | A second stol over one journal refuses to start | XXS | ready | — | — |
+| 38.4 | The journal stops growing without bound, a move writes what changed, and a record's log has a bound | S | ready | 38.3 | — |
+| 38.5 | A store that fails at a wake is said, and tried again less and less often | XS | ready | — | — |
+| 38.6 | The line that says a record is gone names the record | XXS | ready | — | — |
 
 ## Dependency graph
 

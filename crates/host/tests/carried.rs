@@ -76,7 +76,7 @@ fn host(weave: &str) -> Result<Hosted, Box<dyn Error>> {
         placed(parts, "https://stol.test")?,
         MemoryStore::new(),
         told,
-    ))
+    )?)
 }
 
 /// `POST /records` of `record` with the key `key`, sent to `state` when
