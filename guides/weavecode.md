@@ -215,8 +215,8 @@ it:
 - `stol lsp` is a language server: an editor gets the faults as a weave is
   typed, goes to a state, renames one, and shows on hover what it does.
 
-[`schema/`](../schema) holds a JSON Schema for a weave and for a
-threading, and [`cue/`](../cue) the CUE they are made from.
+[`schema/`](../schema) holds a JSON Schema for a weave, for a
+threading and for a case, which an editor reads.
 
 ## A weave runs commands
 

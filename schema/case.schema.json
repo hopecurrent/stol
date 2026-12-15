@@ -1,0 +1,128 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$defs": {
+        "Record": {
+            "type": "object",
+            "description": "A record, with the `id` the case names it by.",
+            "properties": {
+                "id": {
+                    "type": [
+                        "string",
+                        "number"
+                    ]
+                }
+            },
+            "required": [
+                "id"
+            ]
+        },
+        "Answer": {
+            "type": "object",
+            "description": "How one call of a command ends. Every key may be left out.",
+            "additionalProperties": false,
+            "properties": {
+                "set": {
+                    "type": "object",
+                    "description": "Fields laid over the record, which is then what the command prints."
+                },
+                "post": {
+                    "type": "array",
+                    "description": "Records posted to the same stol before the command ends.",
+                    "items": {
+                        "$ref": "#/$defs/Record"
+                    }
+                },
+                "stderr": {
+                    "type": "string",
+                    "description": "What the command writes on its standard error."
+                },
+                "exit": {
+                    "type": "integer",
+                    "description": "The status the command exits with; 0 when left out."
+                }
+            }
+        },
+        "Expect": {
+            "type": "object",
+            "description": "Where one record must go.",
+            "additionalProperties": false,
+            "properties": {
+                "trace": {
+                    "type": "array",
+                    "description": "The states it entered, in order.",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "record": {
+                    "type": "object",
+                    "description": "Fields it must hold at the end."
+                },
+                "said": {
+                    "type": "array",
+                    "description": "The names said for it, in order.",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "rests": {
+                    "description": "How it must rest: the `rests` of the state its trace ends in.",
+                    "enum": [
+                        "finished",
+                        "failed",
+                        "returned",
+                        "forwarded"
+                    ]
+                }
+            },
+            "required": [
+                "trace"
+            ]
+        }
+    },
+    "type": "object",
+    "description": "A case of `stol test`: everything that comes to a weave from outside, and where each record must go.",
+    "additionalProperties": false,
+    "properties": {
+        "weave": {
+            "type": "string",
+            "description": "The weave's file, from the case's folder; left out, it is found by the folder's name."
+        },
+        "why": {
+            "type": "string",
+            "description": "One sentence: what the case shows."
+        },
+        "post": {
+            "type": "array",
+            "description": "The records posted, in order.",
+            "items": {
+                "$ref": "#/$defs/Record"
+            }
+        },
+        "answers": {
+            "type": "object",
+            "description": "For each command, and each record's `id`, how each call of it ends, in order.",
+            "additionalProperties": {
+                "type": "object",
+                "additionalProperties": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/Answer"
+                    }
+                }
+            }
+        },
+        "expect": {
+            "type": "object",
+            "description": "For each record's `id`, where it must go.",
+            "additionalProperties": {
+                "$ref": "#/$defs/Expect"
+            }
+        }
+    },
+    "required": [
+        "why",
+        "post",
+        "expect"
+    ]
+}

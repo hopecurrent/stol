@@ -172,7 +172,7 @@ What a host does, on a laptop and on a Worker alike unless said:
   out after a command is `completed` or `failed` (23.15). A threading names its weave with
   `weave`, found from the threading's folder (23.23a, 25.5a). A weave's
   file ends in `.stol.json` (23.24). Either may say `"$schema"` (24.15);
-  `schema/` holds a JSON Schema for each, made from `cue/` (24.7).
+  `schema/` holds a JSON Schema for each, held by hand (decision 0051).
 - A laptop stol refuses to start when a command its weave names cannot be
   found (23.8); an unknown word in a threading is refused (23.9). A step
   is one write on both hosts (23.10).
@@ -200,7 +200,7 @@ What a host does, on a laptop and on a Worker alike unless said:
   every way out, 24.18), `stol lsp`, `stol dash <threading>…`, which reads
   history from the file adapter or from ClickHouse as a reader,
   `CLICKHOUSE_READER_USER` and `CLICKHOUSE_READER_KEY` (30.2, #287). `./check`
-  checks and draws every example weave, runs `cue/check --test` (24.16).
+  checks and draws every example weave.
 - `examples/issues/` is the easy example; `examples/weaves/dev.stol.json`
   with `examples/dev.json` the other. `examples/intake/` is the older
   example, written with `query`.
@@ -277,11 +277,6 @@ Before the next wave:
   same edges, and 24.12 a count in each state. Give one of them a first
   step that splits out a shared model of states and edges, or run them
   one after the other.
-- **The CUE schemas (#181) overlap 24.7 and `check`.** `cue/weavecode.cue`
-  says what is wrong with a draft, mirroring the stol's reader, and
-  `cue/check --strict` adds two checks the stol does not make. Decision
-  0026 says one checker. Ask the owner before 24.7 starts (see "What the
-  owner still has to do or say").
 - Tell each worker to read `design/work/rules-for-a-worker.md` first.
   24.1's and 24.4's workers were briefed by hand and did not.
 
@@ -297,50 +292,13 @@ does (25.4); a threading's draft found beside it (25.5a, 25.5b);
 `cue/check` from any folder (25.6); the spec pin moved (25.8). 25.3,
 25.5a, 25.6 and 25.8 can start now; 25.1 after 24.3 and 24.8.
 
-## The CUE schemas (#181, on `main`)
+## The CUE schemas (#181), gone since decision 0051
 
-Another session, asked by the owner, wrote schemas in CUE
-(cuelang.org) for a draft and a threading. Not a plan item; it touches
-24.1 and 24.7. `cue/README.md` says it all; in short (as written on
-2026-12-10: 23.15 and 23.16 carried `cue/` with them, and 23.23a renames
-`#Draft` to `#Weave` and `testdata/draft` to `testdata/weave`):
-
-- `cue/weavecode.cue`: `#Draft`, what the reader reads and the checks
-  `Definition::parts` and `Stol::new` make, worded as the stol words
-  them. `#StrictDraft` adds a way out to a state not written under
-  `state` (finding 80, below).
-- `cue/threading.cue`: `#Threading`, the host document's keys, leaves,
-  token, adapters and the six event types. `#DraftAndThreading` adds a
-  leaf no state's command names.
-- `cue/check FILE...`, `--strict`, `--test`. Needs `cue` on the PATH or
-  `CUE=<path>`; nothing in `./check` needs it.
-- `cue/testdata/{draft,threading}/{ok,bad}`: 36 drafts, 12 threadings.
-  `crates/server/tests/cue-fixtures.rs` reads the same files through the
-  stol, so `./check` goes red when the stol stops agreeing with them.
-  The two agree on whether a file is read, not on the words.
-
-What it means for the plan:
-
-- **The sweeps must carry `cue/` with them.** 23.15 (`completed`, a
-  required `"weavecode": 1`): `#Passed` in `weavecode.cue`, every fixture
-  that says `passed`, and the fixture that leaves `weavecode` out, which
-  becomes a bad one. 23.16 (the threading key `draft`): `loom?` in
-  `threading.cue`, `testdata/threading/ok/full.json`, and `cue/check`,
-  which reads the key `loom` to find a threading's draft. The fixture
-  test fails until they do, which is the point.
-- **A new threading key goes in `threading.cue` too**, beside the three
-  `KEYS` lists under "Things that will bite".
-- **24.7 (a JSON Schema for weavecode).** `cue export ./cue/ -e '#Draft'
-  --out jsonschema` runs on cue v0.18.0, but loses the shape of `state`:
-  it writes `additionalProperties: true` there. Not enough for 24.7 as it
-  is; whether 24.7 starts from CUE or by hand is the owner's to say.
-- **24.1 (`stol check`)** is the same idea in Rust and is the authority.
-  `cue/check` is for an editor or CI without a build of stol.
-- **Finding 80**, on `main`: a way out to a state the draft never writes
-  under `state` is read without a word; the stol makes it a state with no
-  way out and a record that takes it stays there. Only `--strict` says
-  so. It is the "a typo is accepted and does nothing" row of
-  `design/what-stol-learns.md`. Not the finding 24.1 and 24.4 call 80.
+`cue/` held a second definition of a weave and a threading, written by
+hand in CUE, from which `schema/` was made. It is removed: `schema/` is
+held by hand, for editors, and `crates/server/tests/schema.rs` holds it to
+what stol reads. A key the reader gains goes in `schema/` with a fixture
+in `schema/testdata/`.
 
 ## What the owner still has to do or say
 
@@ -352,7 +310,7 @@ What it means for the plan:
   Cloud address and key.
 - The first real weave is the design loop, in its own repository
   `hopecurrent/weave-design-loop` (private), with its briefs in `work/`
-  there. Its weave passes `cue/check --strict`; its commands are being
+  there. Its weave's commands are being
   written.
 - How the engine is split (22.35).
 - From decision 0020, still open: where a command comes from (the owner
@@ -360,9 +318,8 @@ What it means for the plan:
   field.
 
 - For section 24, three questions, each before its item starts:
-  1. Is 24.7's JSON Schema generated from `cue/weavecode.cue`, or written
-     by hand beside it? And do `cue/check --strict`'s two checks become
-     the stol's own, so `check` has them?
+  1. Is 24.7's JSON Schema generated or written by hand? Answered by
+     decision 0051: by hand.
   2. Finding 81: should the host report every fault of a weave at
      once? Answered 2026-12-10, "it should report as many as it can";
      built in 25.2.
@@ -477,8 +434,7 @@ Local to the old machine and not on GitHub: the images
 `scripts/build-command-image`). Also the worktree
 `../loom2-cue-schemas` and the branch `cue-schemas` (local and on
 GitHub), both merged and safe to remove; and the `cue` binary, which was
-in a session's scratch folder. On a new machine: `brew install cue`, or
-the release from github.com/cue-lang/cue (v0.18.0 was used). Also there,
+in a session's scratch folder. Also there,
 all of it pushed, so safe to delete: the worktrees of 24.1's and 24.4's
 workers under `.claude/worktrees/agent-a7b3dd2a61c3ad241` and
 `agent-a8bbb337184717f54`. The main checkout was left on the merged
@@ -502,7 +458,7 @@ repository is public, so a weave repository can fetch it with no token.
 - `../design-loop` held the design loop weave, moved out of
   `examples/intake`. It is now in its own repository,
   `hopecurrent/weave-design-loop` (private), with its briefs in `work/`
-  there: its draft passes `cue/check --strict`, and its commands are being
+  there: its draft's commands are being
   written. `examples/intake` is the same loom in loomcode.
 - `../loom-trial` runs an older copy of the binary by name (`dev`, `ci`,
   `runner`). It still works with that copy, and with nothing built from

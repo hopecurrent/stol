@@ -2,7 +2,7 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$defs": {
         "Adapter": {
-            "description": "#Adapter is a command handed each event it hears, or an address each\nevent it hears is posted to (decision 0046). `events`, which named the\nkinds before, is refused: no key but these is read.",
+            "description": "A command handed each event it hears, or an address each event it hears is posted to.",
             "anyOf": [
                 {
                     "type": "object",
@@ -63,11 +63,11 @@
         },
         "Duration": {
             "type": "string",
-            "description": "#Duration is a length of time: a whole number and ms, s, m, h or d, as\nin \"10m\" (read_duration).",
+            "description": "A length of time: a whole number and ms, s, m, h or d, as in \"10m\".",
             "pattern": "^[0-9]+(ms|s|m|h|d)$"
         },
         "EventType": {
-            "description": "The six kinds of event (crates/engine/src/event.rs, `Kind::type_name`).",
+            "description": "The six kinds of event.",
             "enum": [
                 "stol.record.posted",
                 "stol.record.refused",
@@ -79,7 +79,7 @@
         },
         "FromEnv": {
             "type": "object",
-            "description": "#FromEnv is a secret, or an address held as a secret is (decision 0031,\npoint 2), read from the environment variable it names.",
+            "description": "A secret, or an address held as a secret is, read from the environment variable it names.",
             "additionalProperties": false,
             "properties": {
                 "env": {
@@ -107,7 +107,7 @@
         },
         "Hears": {
             "type": "array",
-            "description": "#Hears is what an adapter is told, never nothing: `trace`, the six; one\nof the six, by its type; or a name a way out of the weave says, which\nholds no `.`.",
+            "description": "What an adapter is told, never nothing: `trace`, the six; one of the six, by its type; or a name a way out of the weave says, which holds no `.`.",
             "items": {
                 "$ref": "#/$defs/Heard"
             },
@@ -120,7 +120,7 @@
         },
         "Leaf": {
             "type": "object",
-            "description": "#Leaf is a command and how long it may run. With no command, the\ncommand is the file leaves/<name>, or the line itself.",
+            "description": "A command and how long it may run. With no command, the command is the file leaves/<name>, or the line itself.",
             "additionalProperties": false,
             "properties": {
                 "command": {
@@ -139,11 +139,11 @@
     "properties": {
         "$schema": {
             "type": "string",
-            "description": "Where an editor finds this file's JSON Schema, set aside (decision 0032)."
+            "description": "Where an editor finds this file's JSON Schema."
         },
         "adapters": {
             "type": "array",
-            "description": "Where the events go (decision 0023).",
+            "description": "Where the events go.",
             "items": {
                 "$ref": "#/$defs/Adapter"
             }
@@ -154,7 +154,7 @@
         },
         "image": {
             "type": "string",
-            "description": "The image every command runs in, as `docker run` takes it (decision\n0029): on a laptop, a new container of it for each command. The\nWorker reads it and uses the image its wrangler.jsonc names."
+            "description": "The image every command runs in, as `docker run` takes it: on a laptop, a new container of it for each command. The Worker reads it and uses the image its wrangler.jsonc names."
         },
         "leaves": {
             "type": "object",
@@ -169,7 +169,7 @@
         },
         "log_keep": {
             "type": "string",
-            "description": "How much of the end of one command's stderr is kept, in the\nrecord's log and in the events (decision 0025, point 5): a whole\nnumber and b, kb or mb, as in \"8kb\"; 8kb when left out.",
+            "description": "How much of the end of one command's stderr is kept, in the record's log and in the events: a whole number and b, kb or mb, as in \"8kb\"; 8kb when left out.",
             "pattern": "^[0-9]+(b|kb|mb)$"
         },
         "port": {
@@ -184,7 +184,7 @@
         },
         "variables": {
             "type": "array",
-            "description": "The variables a command's container is handed, by name (decision\n0031, point 4): with `image`, each one set on the laptop is passed as\n`docker run -e NAME`, its value never written. The Worker reads it\nand does nothing with it.",
+            "description": "The variables a command's container is handed, by name: with `image`, each one set on the laptop is passed as `docker run -e NAME`, its value never written. The Worker reads it and does nothing with it.",
             "items": {
                 "type": "string",
                 "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
@@ -194,5 +194,6 @@
             "type": "string",
             "description": "The weave, as a path."
         }
-    }
+    },
+    "description": "A threading: how one weave is run in one place."
 }

@@ -5,9 +5,6 @@
 #
 #   scripts/setup           install what is missing, then say what is here
 #   scripts/setup --check   install nothing; only say what is here
-#   scripts/setup cue       install only cue, as below, and say its version:
-#                           what CI runs, for schema/make --check and
-#                           cue/check --test in ./check
 #
 # It ends by printing each tool with its version, and exits 1 naming any
 # tool still missing. It asks no question and edits no shell profile.
@@ -19,10 +16,6 @@
 #                                 llvm-tools-preview, wasm32-unknown-unknown),
 #                                 and cargo-llvm-cov
 #   cargo nextest run             cargo-nextest (AGENTS.md's inner loop)
-#   cue/check, schema/make        cue v0.18 (./check runs schema/make --check
-#                                 and cue/check --test; the schemas'
-#                                 validator, the jsonschema crate, is a
-#                                 dev-dependency, pinned in Cargo.lock)
 #   scripts/build-command-image   docker, with buildx
 #   wrangler dev                  wrangler 4.173.1, on Node
 #   scripts/work, scripts/check   jq (the dev stol's commands, on a laptop)
@@ -36,9 +29,9 @@
 #           rustup is keg-only: cargo is in $(brew --prefix rustup)/bin, which
 #           is not on the PATH until you put it there.
 #   Linux   rustup's own installer (https://sh.rustup.rs); cargo-nextest and
-#           cargo-llvm-cov from crates.io (`cargo install --locked`); cue and
-#           jq from their own GitHub releases, checked by SHA-256 (cue's pinned
-#           here, jq's from its release), into ~/.local/bin; wrangler from npm
+#           cargo-llvm-cov from crates.io (`cargo install --locked`); jq
+#           from its own GitHub release, checked by the SHA-256 there, into
+#           ~/.local/bin; wrangler from npm
 #           into ~/.local.
 #           Node, docker and curl are not installed here: install them with
 #           your distribution's package manager, and run this again.
@@ -48,16 +41,11 @@
 # A Dockerfile installs what its own image needs; this is for the machine.
 set -u
 
-CUE_VERSION=v0.18.0
 JQ_VERSION=1.8.2
 WRANGLER_VERSION=4.173.1
 NEXTEST_VERSION=0.9.152
 LLVM_COV_VERSION=0.9.4
 NODE_LEAST=22.19.0 # what wrangler $WRANGLER_VERSION asks of Node (its `engines`)
-# cue's release publishes no checksum file: these are the SHA-256 digests
-# GitHub records for v0.18.0's two Linux archives.
-CUE_SHA256_amd64=6f763cc20c42174344fbead70737714d63a50c3fa7ec71179e67974c4f9c5f81
-CUE_SHA256_arm64=20b99a70821f358413318d80c956d36214aa98f61307af19130d31c3490b8451
 # flyctl's v0.5.31 archives, as its release's checksums.txt and GitHub
 # both record them.
 FLYCTL_VERSION=0.5.31
@@ -71,13 +59,11 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 1
 
 check_only=
-only_cue=
 case "${1:-}" in
 "") ;;
 --check) check_only=1 ;;
-cue) only_cue=1 ;;
 *)
-	echo "usage: scripts/setup [--check], or scripts/setup cue" >&2
+	echo "usage: scripts/setup [--check]" >&2
 	exit 2
 	;;
 esac
@@ -153,7 +139,6 @@ install_linux() {
 		say "installing cargo-llvm-cov $LLVM_COV_VERSION, from crates.io"
 		cargo install --locked "cargo-llvm-cov@$LLVM_COV_VERSION" || say "cargo-llvm-cov failed to install"
 	fi
-	install_cue_linux
 	scratch=$(mktemp -d) || return
 	if ! have jq; then
 		base="https://github.com/jqlang/jq/releases/download/jq-$JQ_VERSION"
@@ -216,26 +201,6 @@ install_flyctl() {
 	rm -rf "$scratch"
 }
 
-# cue $CUE_VERSION, from its GitHub release, checked by SHA-256.
-install_cue_linux() {
-	cue_ok && return
-	mkdir -p "$HOME/.local/bin"
-	local scratch
-	scratch=$(mktemp -d) || return
-	base="https://github.com/cue-lang/cue/releases/download/$CUE_VERSION"
-	file="cue_${CUE_VERSION}_linux_${arch}.tar.gz"
-	eval "digest=\${CUE_SHA256_$arch:-}"
-	if fetch "$base/$file" "$scratch/$file" &&
-		(cd "$scratch" && echo "$digest  $file" | sha256sum -c -) >/dev/null &&
-		tar -xzf "$scratch/$file" -C "$scratch" cue; then
-		install -m 755 "$scratch/cue" "$HOME/.local/bin/cue"
-		say "installed cue $CUE_VERSION in ~/.local/bin, from github.com/cue-lang/cue"
-	else
-		say "cue did not install"
-	fi
-	rm -rf "$scratch"
-}
-
 # The toolchain rust-toolchain.toml names, with its components and target.
 install_toolchain() {
 	have rustup || return
@@ -264,7 +229,6 @@ node_ok() {
 		process.exit(a > x || (a === x && (b > y || (b === y && c >= z))) ? 0 : 1)' "$NODE_LEAST"
 }
 
-cue_ok() { have cue && cue version 2>/dev/null | head -n 1 | grep -q "cue version v0\.18\."; }
 fly_version() { have fly && fly version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1; }
 wrangler_version() { have wrangler && wrangler --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1; }
 
@@ -312,15 +276,6 @@ report() {
 	fi
 	report_tool cargo-nextest cargo nextest --version
 	report_tool cargo-llvm-cov cargo llvm-cov --version
-	if cue_ok; then
-		row cue "$(cue version | head -n 1)"
-	elif have cue; then
-		row cue "$(cue version | head -n 1), not v0.18 as the handoff names"
-		missing+=("cue v0.18")
-	else
-		row cue "MISSING"
-		missing+=(cue)
-	fi
 	report_tool jq jq --version
 	if node_ok; then
 		row node "$(node --version)"
@@ -372,19 +327,6 @@ report() {
 }
 
 user_path=${PATH#"$extra_path:"}
-
-if [ -n "$only_cue" ]; then
-	case "$os" in
-	Darwin) have brew && { cue_ok || brew install cue; } ;;
-	Linux) install_cue_linux ;;
-	esac
-	if cue_ok; then
-		row cue "$(cue version | head -n 1)"
-		exit 0
-	fi
-	row cue "MISSING, or not v0.18"
-	exit 1
-fi
 
 if [ -z "$check_only" ]; then
 	case "$os" in

@@ -1,0 +1,41 @@
+{
+  "weave": "../../weave/ok/command-list.json",
+  "why": "Every key a case may have.",
+  "post": [
+    {
+      "size": 3
+    }
+  ],
+  "answers": {
+    "check": {
+      "a": [
+        {
+          "set": {
+            "size": 3
+          },
+          "post": [
+            {
+              "id": "b"
+            }
+          ],
+          "stderr": "slow",
+          "exit": 1
+        }
+      ]
+    }
+  },
+  "expect": {
+    "a": {
+      "trace": [
+        "new"
+      ],
+      "record": {
+        "size": 3
+      },
+      "said": [
+        "late"
+      ],
+      "rests": "returned"
+    }
+  }
+}
