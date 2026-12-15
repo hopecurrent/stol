@@ -30,8 +30,8 @@ fn a_threading_says_where_the_stol_is_and_its_token() -> Result<(), String> {
         r#"{ "weave": "a/weave.json", "token": { "env": "DASH_UNIT_TOKEN" } }"#,
     )
     .map_err(|error| error.to_string())?;
-    let set = watched(&file, |_| Some("s3cret".to_string()), None);
-    let unset = watched(&file, |_| None, None);
+    let set = watched(&file, |_| Some("s3cret".to_string()));
+    let unset = watched(&file, |_| None);
     let _ = std::fs::remove_file(&file);
     let set = set?;
     assert_eq!(set.base, "http://127.0.0.1:3000");
@@ -141,166 +141,26 @@ fn the_longest_waiting_come_first() {
     );
 }
 
-/// Decision 0026, point 6, item 24.14. A command line runs the file
-/// adapter when its program is `append-to-file`; the file is
-/// `STOL_EVENTS_FILE` as the line sets it before the program, quoted or
-/// not, else `events.jsonl`. Any other command keeps no file the
-/// dashboard reads.
+/// Decision 0052. What `--events` names is a ClickHouse when it is an
+/// address, asked at its scheme, host and port alone, and a file when it is
+/// not; an address that cannot be read is said.
 #[test]
-fn the_file_adapter_is_known_by_its_command_line() {
+fn decision_0052_events_names_a_file_or_a_clickhouse() -> Result<(), String> {
+    let lookup = |_: &str| Some("k".to_string());
     assert_eq!(
-        file_of("adapters/append-to-file").as_deref(),
-        Some("events.jsonl")
+        kept("here/events.jsonl", lookup)?,
+        Kept::File(PathBuf::from("here/events.jsonl"))
     );
-    assert_eq!(
-        file_of("STOL_EVENTS_FILE=/var/stol/e.jsonl adapters/append-to-file").as_deref(),
-        Some("/var/stol/e.jsonl")
-    );
-    assert_eq!(
-        file_of("env A=1 STOL_EVENTS_FILE='kept.jsonl' /opt/append-to-file").as_deref(),
-        Some("kept.jsonl")
-    );
-    assert_eq!(
-        file_of(r#"STOL_EVENTS_FILE="x.jsonl" "adapters/append-to-file""#).as_deref(),
-        Some("x.jsonl")
-    );
-    assert_eq!(file_of("adapters/send-to-slack"), None);
-    assert_eq!(file_of("STOL_EVENTS_FILE=x.jsonl"), None);
-    assert_eq!(file_of(""), None);
-}
-
-/// Decision 0026, point 6, item 24.14. An address is ClickHouse's when it
-/// inserts into `stol_events`; it is asked at its scheme, host and port,
-/// with no path, query or user. Any other address keeps nothing the
-/// dashboard reads.
-#[test]
-fn clickhouse_is_known_by_the_table_it_inserts_into() {
-    let base = clickhouse_of(
-        "https://u:p@abc.clickhouse.cloud:8443/x?query=INSERT%20INTO%20stol_events%20FORMAT%20JSONEachRow&async_insert=1#f",
-    );
-    assert_eq!(
-        base.map(|base| base.to_string()).as_deref(),
-        Some("https://abc.clickhouse.cloud:8443/")
-    );
-    assert_eq!(clickhouse_of("https://hooks.example/post"), None);
-    assert_eq!(
-        clickhouse_of("https://h/?query=INSERT%20INTO%20other"),
-        None
-    );
-    assert_eq!(clickhouse_of("not an address"), None);
+    for address in ["https://ch.example:8443", "https://ch.example:8443/x?y=z#f"] {
+        let Kept::ClickHouse { base, reader } = kept(address, lookup)? else {
+            return Err(format!("{address} is read as a file"));
+        };
+        assert_eq!(base.as_str(), "https://ch.example:8443/");
+        assert!(reader.is_ok(), "{reader:?}");
+    }
+    let wrong = kept("https://", lookup).err().unwrap_or_default();
+    assert!(wrong.starts_with("--events: not an address"), "{wrong}");
     assert!(NEWEST.contains(&format!("LIMIT {RECENT} ")), "{NEWEST}");
-}
-
-/// Decision 0026, point 6, item 24.14. Of a threading's adapters, those
-/// the dashboard reads, each once: the file beside the threading, unless
-/// `--events` names another, which is read even when no file adapter is
-/// listed; ClickHouse, asked as the reader its two variables hold, never
-/// with the adapter's own headers (finding 134), a variable not set said.
-#[test]
-fn a_threading_says_where_its_events_are() -> Result<(), String> {
-    let document = stol_host::threading::Threading::from_json(
-        r#"{ "adapters": [
-            { "command": "adapters/append-to-file", "hears": ["trace"] },
-            { "command": "STOL_EVENTS_FILE=events.jsonl adapters/append-to-file", "hears": ["trace"] },
-            { "command": "STOL_EVENTS_FILE=/abs/e.jsonl adapters/append-to-file", "hears": ["trace"] },
-            { "command": "notify", "hears": ["trace"] },
-            { "url": "https://hook.example/", "hears": ["trace"] },
-            { "url": "http://ch:8123/?query=INSERT%20INTO%20stol_events", "headers": {
-                "X-ClickHouse-User": "reader", "X-ClickHouse-Key": { "env": "KEY" } }, "hears": ["trace"] }
-        ] }"#,
-    )
-    .map_err(|error| error.to_string())?;
-    let folder = Path::new("here");
-    let base =
-        clickhouse_of("http://ch:8123/?query=INSERT%20INTO%20stol_events").ok_or("no base")?;
-    let lookup = |name: &str| match name {
-        READER_USER => Some("stol_reader_a".to_string()),
-        READER_KEY => Some("rk".to_string()),
-        _ => Some("k".to_string()),
-    };
-    assert_eq!(
-        kept(&document.adapters, folder, None, lookup),
-        [
-            Kept::File(PathBuf::from("here/events.jsonl")),
-            Kept::File(PathBuf::from("/abs/e.jsonl")),
-            Kept::ClickHouse {
-                base: Ok(base.clone()),
-                reader: Ok(Reader {
-                    user: "stol_reader_a".to_string(),
-                    key: "rk".to_string(),
-                }),
-            },
-        ]
-    );
-    let over = Path::new("over.jsonl");
-    let told = kept(&document.adapters, folder, Some(over), |_| None);
-    assert_eq!(told.len(), 2);
-    assert_eq!(told[0], Kept::File(over.to_path_buf()));
-    assert!(
-        matches!(&told[1], Kept::ClickHouse { reader: Err(error), .. }
-            if error.starts_with("the environment variables CLICKHOUSE_READER_USER and CLICKHOUSE_READER_KEY are not set")),
-        "{told:?}"
-    );
-    assert_eq!(
-        kept(&[], folder, Some(over), |_| None),
-        [Kept::File(over.to_path_buf())]
-    );
-    assert_eq!(kept(&[], folder, None, |_| None), []);
-    Ok(())
-}
-
-/// Decision 0031, point 2. An adapter whose address is read from a
-/// variable is read from where the variable says, as one written out is;
-/// a variable not set is said by its name, and no address is.
-#[tokio::test]
-async fn decision_0031_point_2_the_dashboard_reads_an_address_from_its_variable()
--> Result<(), String> {
-    let document = stol_host::threading::Threading::from_json(
-        r#"{ "adapters": [
-            { "url": { "env": "CH_URL" }, "headers": { "X-ClickHouse-Key": { "env": "KEY" } }, "hears": ["trace"] },
-            { "url": { "env": "HOOK_URL" }, "hears": ["trace"] }
-        ] }"#,
-    )
-    .map_err(|error| error.to_string())?;
-    let address = "https://ch.example.com:8443/?query=INSERT%20INTO%20stol_events";
-    let lookup = |name: &str| match name {
-        "CH_URL" => Some(address.to_string()),
-        "HOOK_URL" => Some("https://hook.example.com/".to_string()),
-        _ => Some("k".to_string()),
-    };
-    assert_eq!(
-        kept(&document.adapters, Path::new("."), None, lookup),
-        [Kept::ClickHouse {
-            base: Ok(clickhouse_of(address).ok_or("no base")?),
-            reader: Ok(Reader {
-                user: "k".to_string(),
-                key: "k".to_string(),
-            }),
-        }]
-    );
-    let unset = kept(&document.adapters, Path::new("."), None, |_| None);
-    let [
-        Kept::ClickHouse { base: Err(why), .. },
-        Kept::ClickHouse {
-            base: Err(other), ..
-        },
-    ] = unset.as_slice()
-    else {
-        return Err(format!("{unset:?}"));
-    };
-    assert_eq!(
-        why,
-        "adapter $CH_URL: the environment variable CH_URL is not set, and the address is read from it"
-    );
-    assert!(other.contains("HOOK_URL"), "{other}");
-    let asked = from_clickhouse(
-        &reqwest::Client::new(),
-        &Err(why.clone()),
-        &reader(|_| None),
-        "s",
-    )
-    .await;
-    assert_eq!(asked, Err(why.clone()));
     Ok(())
 }
 
@@ -331,16 +191,13 @@ async fn decision_0037_clickhouse_is_read_as_the_reader_two_variables_hold() {
     );
     let debug = format!("{both:?}");
     assert!(!debug.contains("CLICKHOUSE_READER_KEY-value"), "{debug}");
-    let base = clickhouse_of("http://127.0.0.1:1/?query=INSERT%20INTO%20stol_events");
-    let unset = from_clickhouse(
-        &reqwest::Client::new(),
-        &base.ok_or("no base".to_string()),
-        &reader(|_| None),
-        "s",
-    )
-    .await
-    .err()
-    .unwrap_or_default();
+    let unset = match kept("http://127.0.0.1:1", |_| None) {
+        Ok(kept) => happened(&reqwest::Client::new(), &kept, "s", &BTreeSet::new())
+            .await
+            .error
+            .unwrap_or_default(),
+        Err(error) => error,
+    };
     assert!(
         unset.contains(READER_USER) && unset.contains(READER_KEY),
         "{unset}"

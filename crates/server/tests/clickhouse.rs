@@ -189,14 +189,12 @@ async fn start(client: &reqwest::Client) -> Result<ClickHouse, Failure> {
     Err("the ClickHouse did not answer in two minutes".into())
 }
 
-/// What `stol dash` says of ClickHouse's history for a stol of the issues
-/// weave whose adapter posts to `address` as `writer`, `stol dash` told the
-/// reader `reader` in `CLICKHOUSE_READER_USER` and `CLICKHOUSE_READER_KEY`,
+/// What `stol dash` says of the history the ClickHouse at `endpoint` holds
+/// for a stol of the issues weave, `stol dash` told the reader `reader` in `CLICKHOUSE_READER_USER` and `CLICKHOUSE_READER_KEY`,
 /// or neither when `None`: the history, and all `stol dash` wrote and
 /// served, for the test to look for what must not be there.
 async fn dash_reads(
-    address: &str,
-    writer: (&str, &str),
+    endpoint: &str,
     reader: Option<(&str, &str)>,
 ) -> Result<(Value, String), Failure> {
     use tokio::io::AsyncBufReadExt;
@@ -207,13 +205,6 @@ async fn dash_reads(
     let threading = serde_json::json!({
         "weave": weave,
         "port": port,
-        "adapters": [{
-            "url": { "env": "CLICKHOUSE_URL" },
-            "headers": {
-                "X-ClickHouse-User": { "env": "CLICKHOUSE_USER" },
-                "X-ClickHouse-Key": { "env": "CLICKHOUSE_KEY" }
-            }, "hears": ["trace"]
-        }]
     });
     let path = std::env::temp_dir().join(format!(
         "stol-clickhouse-dash-{}-{}.json",
@@ -225,10 +216,7 @@ async fn dash_reads(
     command
         .arg("dash")
         .arg(&path)
-        .args(["--port", "0"])
-        .env("CLICKHOUSE_URL", address)
-        .env("CLICKHOUSE_USER", writer.0)
-        .env("CLICKHOUSE_KEY", writer.1)
+        .args(["--port", "0", "--events", endpoint])
         .env_remove("CLICKHOUSE_READER_USER")
         .env_remove("CLICKHOUSE_READER_KEY")
         .stdin(Stdio::null())
@@ -408,12 +396,12 @@ async fn decision_0037_setup_makes_a_clickhouse_take_every_event() -> TestResult
     );
 
     // `stol dash` reads them as the reader its two variables hold, newest
-    // first; as the writer, which the adapter's headers name, it is
+    // first; as the writer, it is
     // refused; with neither variable set, it says so by their names.
     // Neither the address, its port nor a key is in what it says.
     let port = endpoint.rsplit(':').next().ok_or("no port")?;
     let (at_name, at_ip) = (format!("localhost:{port}"), format!("127.0.0.1:{port}"));
-    let (history, said) = dash_reads(address, as_writer, Some(as_reader)).await?;
+    let (history, said) = dash_reads(endpoint, Some(as_reader)).await?;
     assert!(history.get("error").is_none(), "{said}");
     let ids: Vec<&str> = history["events"]
         .as_array()
@@ -439,14 +427,14 @@ async fn decision_0037_setup_makes_a_clickhouse_take_every_event() -> TestResult
         ],
         "{said}"
     );
-    let (refused, said_refused) = dash_reads(address, as_writer, Some(as_writer)).await?;
+    let (refused, said_refused) = dash_reads(endpoint, Some(as_writer)).await?;
     let error = refused["error"].as_str().unwrap_or_default();
     assert!(
         error.contains("ACCESS_DENIED") || error.contains("Not enough privileges"),
         "{said_refused}"
     );
     assert_eq!(refused["events"], serde_json::json!([]));
-    let (unset, said_unset) = dash_reads(address, as_writer, None).await?;
+    let (unset, said_unset) = dash_reads(endpoint, None).await?;
     let error = unset["error"].as_str().unwrap_or_default();
     assert!(
         error.starts_with(

@@ -105,7 +105,7 @@ command's reasons included.
 | `stol graph <weave>` | draws a weave, as Mermaid, DOT or SVG |
 | `stol test <cases>…` | runs a weave's cases with no command run and no wait, and says each record's trace and the ways out no case took |
 | `stol lsp` | a language server for weaves, for an editor |
-| `stol dash <threading>…` | one page that shows each stol, the records it holds, and its events from a file or ClickHouse |
+| `stol dash <threading>…` | one page that shows each stol, the records it holds, and, with `--events`, what happened, from a file or ClickHouse |
 
 `stol --help` says every flag.
 

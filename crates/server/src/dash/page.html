@@ -120,11 +120,11 @@ function opener(id, n, held) {
   return opens;
 }
 
-// What happened, from each adapter dash reads: the newest event first.
+// What happened, from each place --events names: the newest event first.
 function happened(history, n) {
   const box = element("div", null, "history");
   if (!history.length) {
-    box.append(element("p", "what happened: no adapter dash reads (append-to-file or ClickHouse)"));
+    box.append(element("p", "what happened: start dash with --events, an events file or the address of a ClickHouse"));
     return box;
   }
   for (const kept of history) {

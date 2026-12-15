@@ -198,7 +198,7 @@ What a host does, on a laptop and on a Worker alike unless said:
 - The binary says what a weave does (section 24): `stol check`
   (`--json`, `--host`), `stol graph` (Mermaid, DOT, SVG; every state and
   every way out, 24.18), `stol lsp`, `stol dash <threading>…`, which reads
-  history from the file adapter or from ClickHouse as a reader,
+  history from what `--events` names, a file or a ClickHouse, as a reader,
   `CLICKHOUSE_READER_USER` and `CLICKHOUSE_READER_KEY` (30.2, #287). `./check`
   checks and draws every example weave.
 - `examples/issues/` is the easy example; `examples/weaves/dev.stol.json`
