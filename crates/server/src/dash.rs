@@ -258,8 +258,6 @@ async fn listen(stols: Vec<Watched>, port: u16) -> Result<(), String> {
         .route("/", get(page))
         .route("/stols", get(stols_now))
         .route("/stols/{n}/records/{id}", get(record_log))
-        .route("/looms", get(old_path))
-        .route("/looms/{*rest}", get(old_path))
         .with_state(dash);
     let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
         .await
@@ -819,17 +817,6 @@ fn millis_of(since: &str) -> Option<u64> {
         + number(17, 19)? * 1_000
         + number(20, 23)?;
     Some(days * 86_400_000 + of_day)
-}
-
-/// `GET /looms` and what is under it, the paths `/stols` had before
-/// decision 0033: 404, in words that say the path to ask.
-async fn old_path() -> Response {
-    let error = "/looms is not served: ask /stols";
-    (
-        StatusCode::NOT_FOUND,
-        Json(serde_json::json!({ "error": error })),
-    )
-        .into_response()
 }
 
 /// `GET /stols/{n}/records/{id}`: what the `n`th stol's

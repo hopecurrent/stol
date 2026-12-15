@@ -144,9 +144,8 @@ fn stol_construct_weave_document_keeps_the_order_of_the_states() {
 /// in the same order (**`STOL-start`**).
 ///
 /// **`STOL-entry`.** A document names its start and no upstream: the keys
-/// that named one, `enters_at` and `enters`, are keys the document does not
-/// know, and `entries`, which listed the states a record came in at, is
-/// refused in words that say `start` is written in its place.
+/// that named one, `enters_at`, `enters` and `entries`, are keys the
+/// document does not know.
 #[test]
 fn stol_construct_weave_read_from_json_gets_the_same_errors() -> TestResult {
     #[rustfmt::skip]
@@ -199,18 +198,8 @@ fn stol_construct_weave_read_from_json_gets_the_same_errors() -> TestResult {
     assert_eq!(errors, [ConstructionError::NoStart]);
     assert_eq!(errors[0].to_string(), "the weave names no start");
 
-    let listed = "{ \"entries\": [\"queued\", \"returned\"], \"state\": { \"queued\": {} } }";
-    let error = Weave::from_json(listed)
-        .err()
-        .map(|error| error.to_string());
-    assert!(
-        error.as_deref().is_some_and(|error| error.starts_with(
-            "`entries` is not read: a weave names its one start, as in \"start\": \"received\""
-        )),
-        "{error:?}"
-    );
-
     for gone in [
+        r#"{ "entries": ["queued", "returned"] }"#,
         r#"{ "enters_at": "queued" }"#,
         r#"{ "enters": [{ "from": "runner", "at": "queued" }] }"#,
     ] {
@@ -218,7 +207,7 @@ fn stol_construct_weave_read_from_json_gets_the_same_errors() -> TestResult {
         assert!(
             error
                 .as_deref()
-                .is_some_and(|error| error.contains("unknown field `enters")),
+                .is_some_and(|error| error.contains("unknown field `ent")),
             "{error:?}"
         );
     }
@@ -238,12 +227,8 @@ fn stol_entry_a_weave_that_says_what_it_consumes_is_not_read() {
         .unwrap_or_default();
     assert!(
         error.starts_with(
-            "unknown field `consumes`, expected one of `weavecode`, `why`, `loom`, `start`, `says`, `event`, `entries`"
+            "unknown field `consumes`, expected one of `weavecode`, `why`, `start`, `says`, `event`, `state`, `$schema`"
         ),
-        "{error}"
-    );
-    assert!(
-        error.contains("`state`") && error.contains("`states`"),
         "{error}"
     );
 }
@@ -266,7 +251,7 @@ fn stol_no_produce_a_weave_that_says_what_it_produces_is_not_read() {
         .unwrap_or_default();
     assert!(
         error.starts_with(
-            "unknown field `produces`, expected one of `weavecode`, `why`, `loom`, `start`, `says`, `event`, `entries`, `state`, `states`"
+            "unknown field `produces`, expected one of `weavecode`, `why`, `start`, `says`, `event`, `state`, `$schema`"
         ),
         "{error}"
     );
@@ -554,23 +539,14 @@ fn stol_construct_lengths_of_time_are_read_and_written() {
 
 /// **`STOL-construct`.** The form written before decisions 0020 and 0021 is
 /// refused when it is read, and the error says what is written in its
-/// place: `"states"` is written `"state"`; a state written as a list is one
-/// object, its ways out under `move`; `"otherwise": true` beside `go` is
-/// `otherwise` holding the state; `go` beside `otherwise` is not written;
-/// `"loom"` is not written, for the host names the stol; and `run` on a way
-/// out is not written, for a way out runs nothing and a state has a command
-/// (decision 0018).
+/// place: a state written as a list is one object, its ways out under
+/// `move`; `"otherwise": true` beside `go` is `otherwise` holding the state;
+/// `go` beside `otherwise` is not written; and `run` on a way out is not
+/// written, for a way out runs nothing and a state has a command (decision
+/// 0018).
 #[test]
 fn stol_construct_weave_old_form_is_refused_in_words() {
     let cases = [
-        (
-            r#"{ "loom": "x", "state": { "a": {} } }"#,
-            "`loom` is not read: a weave has no name; the host names the stol, with --name or else the weave's file name",
-        ),
-        (
-            r#"{ "states": { "a": [{ "go": "b" }] } }"#,
-            "`states` is not read: the states are written under `state`, each one object with its ways out under `move`",
-        ),
         (
             r#"{ "weavecode": 0.1, "state": { "a": [{ "go": "b" }] } }"#,
             "state \"a\": a state is one object, not a list: write its ways out under `move`",

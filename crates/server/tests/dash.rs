@@ -214,16 +214,6 @@ async fn dash_serves_one_page_on_loopback_that_asks_again() -> TestResult {
 
     let (status, _) = dash.get("/nothing").await?;
     assert_eq!(status, 404);
-    // Decision 0033: `/looms`, the name `/stols` had, is not served, and
-    // the reply says the path to ask.
-    for old in ["/looms", "/looms/0/records/1"] {
-        let (status, said) = dash.get(old).await?;
-        assert_eq!(status, 404, "{old}");
-        assert_eq!(
-            said, r#"{"error":"/looms is not served: ask /stols"}"#,
-            "{old}"
-        );
-    }
     dash.stop().await?;
     desk.running.shutdown().await;
     Ok(())
