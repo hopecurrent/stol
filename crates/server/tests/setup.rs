@@ -18,7 +18,7 @@ fn setup(argument: &str) -> Result<Output, Box<dyn Error>> {
 }
 
 /// Plan items 23.20 and 23.25. `scripts/setup --check` names every tool
-/// `./check`, `cue/check`, `scripts/build-command-image`, `wrangler dev`
+/// `./check`, `scripts/build-command-image`, `wrangler dev`
 /// and `scripts/deploy` need, each with its version or `MISSING`, and exits
 /// 0 when none is missing and 1 when one is.
 #[test]
@@ -31,7 +31,6 @@ fn setup_check_names_each_tool_a_machine_needs() -> TestResult {
         "rustc",
         "cargo-nextest",
         "cargo-llvm-cov",
-        "cue",
         "jq",
         "node",
         "wrangler",

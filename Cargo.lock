@@ -1890,7 +1890,6 @@ dependencies = [
 name = "stol-engine"
 version = "0.1.0"
 dependencies = [
- "jsonschema",
  "serde",
  "serde_json",
  "stol-core",
@@ -1914,6 +1913,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "clap",
+ "jsonschema",
  "layout-rs",
  "lsp-server",
  "lsp-types",

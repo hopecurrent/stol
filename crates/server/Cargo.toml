@@ -25,6 +25,11 @@ reqwest = { workspace = true }
 lsp-server = { workspace = true }
 lsp-types = { workspace = true }
 
+[dev-dependencies]
+# Holds schema/*.schema.json to what stol reads (tests/schema.rs), as an
+# editor's validator does. No fetching of schemas.
+jsonschema = { version = "0.65", default-features = false }
+
 [[bin]]
 name = "stol"
 path = "src/main.rs"
