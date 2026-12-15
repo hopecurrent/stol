@@ -29,21 +29,30 @@ type TestResult = Result<(), Box<dyn Error>>;
 type Hosted = Host<Value, Flaky>;
 
 /// The host over the contract's weave and a store whose writes fail as
-/// the breaker says, with no adapter.
+/// the breaker says.
 fn host() -> Result<(Hosted, Breaker), Box<dyn Error>> {
+    let breaker = Breaker::default();
+    Ok((host_over(Flaky::new(breaker.clone()))?, breaker))
+}
+
+/// The host over the contract's weave and `store`, with one adapter that
+/// hears how a command ended.
+fn host_over(store: Flaky) -> Result<Hosted, Box<dyn Error>> {
     let parts = Weave::from_json(contract::WEAVE)?
         .parts::<Value, ()>(contract::NAME)
         .map_err(reasons)?;
     let stol = placed(parts, contract::ENDPOINT)?;
+    let adapter = serde_json::from_value(
+        json!({ "url": "https://events.test", "hears": ["stol.command.ended"] }),
+    )?;
     let told = Told {
         weave: WeaveId::of(contract::NAME, contract::WEAVE.as_bytes()),
         written: Some(contract::WEAVE.to_string()),
         token: None,
-        adapters: Vec::new(),
+        adapters: vec![adapter],
         log_keep: LOG_KEEP,
     };
-    let breaker = Breaker::default();
-    Ok((Host::new(stol, Flaky::new(breaker.clone()), told), breaker))
+    Ok(Host::new(stol, store, told)?)
 }
 
 /// A record posted to `completes` at [`T0`], and the number of the command
@@ -150,5 +159,56 @@ fn finding_130_a_wake_not_kept_with_an_ending_owed_wakes_at_the_sooner() -> Test
     // second on.
     breaker.after(0);
     assert_eq!(host.alarm(T0 + 500), Some(T0 + 10 + RETRY_MS));
+    Ok(())
+}
+
+/// **`STOL-restart`.** A host started over a store whose record's command
+/// had not ended asks to be woken at once, starts no command, and at that
+/// wake says the command ended, failed, and why: the record takes its
+/// `failed` way out. When the store cannot keep it, it is said again a
+/// second on, as any ending is.
+#[test]
+fn stol_restart_a_command_the_last_host_left_running_has_failed() -> TestResult {
+    let (mut host, breaker) = host()?;
+    let _ = started(&mut host)?;
+
+    let mut host = host_over(host.store().clone())?;
+    assert_eq!(host.sooner(T0 + 5_000), Some(0));
+    breaker.after(0);
+    assert_eq!(host.alarm(T0 + 5_000), Some(T0 + 5_000 + RETRY_MS));
+    assert!(host.deliveries().is_empty());
+    assert_eq!(states(&mut host, T0 + 5_000)?, ["completes"]);
+
+    assert_eq!(host.alarm(T0 + 5_000 + RETRY_MS), None);
+    assert_eq!(states(&mut host, T0 + 7_000)?, ["failed"]);
+    assert!(host.commands().is_empty());
+    let said = host.deliveries();
+    assert_eq!(said.len(), 1);
+    let ended: Value = serde_json::from_str(&said[0].body)?;
+    assert_eq!(ended["subject"], "1");
+    assert_eq!(
+        ended["data"],
+        json!({
+            "from": "completes",
+            "command": "completes",
+            "duration_ms": 5_000 + RETRY_MS,
+            "message": "the host stopped while it ran"
+        })
+    );
+    Ok(())
+}
+
+/// **`STOL-restart`.** A record whose command had ended, or that never had
+/// one, is left as it is: a host started over it asks for no wake.
+#[test]
+fn stol_restart_a_record_with_no_command_running_is_left_as_it_is() -> TestResult {
+    let (mut host, _) = host()?;
+    let number = started(&mut host)?;
+    let (kept, _) = host.command_ended(number, &completed(), T0 + 10);
+    assert_eq!(kept, Ok(()));
+
+    let mut host = host_over(host.store().clone())?;
+    assert_eq!(host.sooner(T0 + 20), None);
+    assert_eq!(states(&mut host, T0 + 20)?, ["done"]);
     Ok(())
 }

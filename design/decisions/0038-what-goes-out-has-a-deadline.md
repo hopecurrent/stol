@@ -59,7 +59,7 @@ going out be on timeout."
 
 - Whether a host started again should end at once every command a record
   still holds, without waiting for the deadline. The deadline covers it,
-  later.
+  later. **Decided by 0053: it does.**
 - Events handed to adapters: the sto does not wait on them.
 
 ## Consequences

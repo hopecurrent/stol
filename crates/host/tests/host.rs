@@ -114,7 +114,7 @@ fn host_told(name: &str, weave: &str, told: Told) -> Result<Hosted, Box<dyn Erro
         .parts::<Value, ()>(name)
         .map_err(reasons)?;
     let stol = placed(parts, ENDPOINT)?;
-    Ok(Host::new(stol, MemoryStore::new(), told))
+    Ok(Host::new(stol, MemoryStore::new(), told)?)
 }
 
 /// The host for the stol `stol`, `dev` or `ci`, told nothing more.

@@ -53,11 +53,8 @@ where
         adapters: vec![adapter],
         log_keep: LOG_KEEP,
     };
-    Ok(Host::new(
-        placed(parts, "https://asking.test")?,
-        store,
-        told,
-    ))
+    let host = Host::new(placed(parts, "https://asking.test")?, store, told);
+    host.map_err(|error| error.to_string().into())
 }
 
 fn host() -> Result<Host<Value, MemoryStore<Value>>, Box<dyn Error>> {
@@ -411,7 +408,7 @@ fn decision_0044_the_weave_is_served_as_it_was_handed() -> TestResult {
         placed(parts, "https://asking.test")?,
         MemoryStore::new(),
         told,
-    );
+    )?;
     let (status, refused) = ask(&mut bare, &Request::get("/weave"), 1_000);
     assert_eq!(status, 404);
     assert_eq!(

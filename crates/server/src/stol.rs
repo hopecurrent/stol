@@ -26,8 +26,8 @@
 //!   the host says again itself, at the wake it asks for a second later
 //!   (decision 0035, "Where the two hosts differ"). A command whose number
 //!   is running is not started again. A command still running when the stol stops is killed, and is
-//!   not run again when it starts: the state's `after` is the record's way
-//!   out. A command whose record is deleted while it runs
+//!   not run again when it starts: the host says then that it failed
+//!   (`STOL-restart`, decision 0053). A command whose record is deleted while it runs
 //!   ([`Host::stops`](shared::Host::stops)) is killed the same way
 //!   (`STOL-delete`).
 //! - **deliver** (decision 0025). Each event the host says
@@ -478,7 +478,8 @@ where
         adapters,
         log_keep: config.log_keep.unwrap_or(LOG_KEEP),
     };
-    let mut host = Host::new(stol, store, told);
+    let mut host =
+        Host::new(stol, store, told).map_err(|error| std::io::Error::other(error.to_string()))?;
     let due = host.sooner(unix_ms());
     let (stop, _) = watch::channel(());
     let (events, mut tasks) = Events::start(config.adapters, &stop.subscribe());
