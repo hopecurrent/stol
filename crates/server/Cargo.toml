@@ -19,11 +19,17 @@ serde_json = { workspace = true }
 tokio = { workspace = true }
 axum = { workspace = true }
 clap = { workspace = true }
-nix = { workspace = true }
 layout-rs = { workspace = true }
 reqwest = { workspace = true }
 lsp-server = { workspace = true }
 lsp-types = { workspace = true }
+
+# What differs by system is behind `src/system` (decision 0054).
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+process-wrap = { workspace = true }
 
 [dev-dependencies]
 # Holds schema/*.schema.json to what stol reads (tests/schema.rs), as an

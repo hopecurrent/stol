@@ -24,7 +24,14 @@ pub use unix::told_to_stop;
 #[cfg(unix)]
 pub(crate) use unix::{Tree, can_run, start, started};
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::told_to_stop;
+#[cfg(windows)]
+pub(crate) use windows::{Tree, can_run, start, started};
+
+#[cfg(not(any(unix, windows)))]
 compile_error!("no file of `system` is written for this system (decision 0054, point 3)");
 
 /// The program that runs a line: `sh`, found on the `PATH`, on every
