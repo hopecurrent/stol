@@ -81,6 +81,18 @@ All on 2026-12-17.
     Of that clause in the entry for **weave**: "it doesn't need to say
     that".
 
+11. **A threading comes with its tests.** The writer had proposed a key
+    `tried` in a threading, the systems it was run on, written by hand.
+    The owner: "not sure about tried. i want threadings to come with
+    built in tests and q/a. maybe it can go there." And: "clearly need a
+    way to mock things out for basic q/a and testing right."
+
+12. **How much of a test harness stol gives is open.** "not sure how much
+    stol will provide as far as a test harness. but i think it makes sense
+    to think about it like that. possibly comes with a scaffolding
+    framework for weaves. or as separate project once your weave is up and
+    running, idk."
+
 ## Chosen by the writer
 
 Each point is the writer's reading of the owner's words, and the owner
@@ -158,10 +170,27 @@ may change it.
    else. A stol that starts on a device missing one of them does not
    start, and says which, as a command that is not found does today.
 
-8. **Where it was tried is written beside it, and decides nothing.** A
-   key `tried`: the systems the weave with this threading was run on by
-   its own tests, each with its version and the day. `stol check` prints
-   it. No stol refuses to start because its system is not in the list.
+8. **A threading has cases of its own, and where it was tried is what
+   they leave behind.** Two kinds of case, and the second is new:
+
+   - **A weave's cases**, as `stol test` runs them today (decision 0042):
+     in process, no command run, each command ended as the case says. A
+     `send` is stood in for the same way: the case says how the sub weave
+     rested and what it gave. This is the mock. It needs no device and
+     nothing a sub weave needs, and it is exact, because what a sub weave
+     takes and gives is said beforehand (point 6).
+   - **A threading's cases**, run by `stol test --host <threading>`: the
+     same cases, with the commands and the sub weaves this threading
+     names run for real on this device. A case says which of them are
+     real and which are stood in for, so a case may run a real command
+     against a stood-in model. They show that the device has what the
+     weave needs and that each command does here what the weave's cases
+     assume.
+
+   A run of a threading's cases writes what it found beside the
+   threading: the system, its version, the day, each case and how it
+   went. Nobody writes that by hand, `stol check` prints it, and no stol
+   refuses to start for lack of it. That file is what `tried` was.
 
 9. **How the sender learns of the rest.** The sender asks, at
    `GET /records/{id}`, until the record rests, waiting longer each time.
@@ -178,8 +207,7 @@ may change it.
 
 11. **The standard library is a folder of this repository.** `library/`,
     one folder for each sub weave: its weave, its threading for each
-    place it runs, its image's file, its cases for `stol test`, and the
-    systems it was tried on. The engine reads none of it and names none
+    place it runs, its image's file, and its cases of both kinds (point 8). The engine reads none of it and names none
     of it: a sub weave of the library is reached as any other is, by what
     a threading says. The two are released together, and the library can
     leave for a repository of its own when something other than this
@@ -230,7 +258,14 @@ does exactly what it does today.
 - Whether a Worker, which runs no command (decision 0045), may `send`.
 - What a sender does with the sub weave's record once it has rested:
   leaves it held there, or lets go of it.
-- What `tried` names a system by.
+- What a run of a threading's cases names a system by, and the form of
+  the file it writes.
+- Whether stol makes the first files of a new weave, its threading and
+  its cases, for a person to fill in, and whether that is part of stol
+  or a project of its own.
+- What stands in for the world past the last command: a model's answer,
+  an HTTP server. A threading's case that stands in for a command covers
+  it; whether the library gives stand-ins of its own is open.
 - The types `takes` and `gives` may write.
 
 ## Consequences
@@ -238,9 +273,11 @@ does exactly what it does today.
 - A weave that only sends, and whose sub weaves run in images, needs on
   a device the stol and whatever runs an image.
 - `stol check` can say of a weave, before it runs, what it needs and
-  where it was tried.
+  where its threading's cases last passed.
+- A weave can be tested whole on a device that has none of what its sub
+  weaves need.
 - What a command kept in files beside it becomes a record's fields, read
   at `GET /records/{id}` like any other.
-- The engine gains one form of a call, two keys in a weave and three in
-  a threading. The library gains everything else, and the engine does
+- The engine gains one form of a call, two keys in a weave and two in
+  a threading, and `stol test` gains a way to run a threading. The library gains everything else, and the engine does
   not depend on it.
