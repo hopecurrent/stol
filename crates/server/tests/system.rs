@@ -560,20 +560,29 @@ const ASKS_FOR_A_SYSTEM: [&str; 7] = [
 
 /// The crates that are one system's own, or that hide which one: named
 /// first in a path, or in a `use` or an `extern crate`.
-const CRATES_OF_A_SYSTEM: [&str; 6] = [
+const CRATES_OF_A_SYSTEM: [&str; 14] = [
     "nix",
     "libc",
+    "rustix",
     "windows_sys",
     "winapi",
     "windows",
+    "windows_core",
+    "windows_targets",
+    "windows_link",
     "process_wrap",
+    "signal_hook",
+    "signal_hook_registry",
+    "signal_hook_tokio",
+    "ctrlc",
 ];
 
 /// Two parts of a path, one after the other, that name what only one
 /// system has: `std::os`, `std::os::unix`, `tokio::signal::unix` and
-/// `tokio::signal::windows` however they are reached, and the system's
-/// name as `std::env::consts` says it.
-const PARTS_OF_A_SYSTEM: [(&str, &str); 10] = [
+/// `tokio::signal::windows` however they are reached, and
+/// `std::env::consts`, the standard library's answers for the system it
+/// was built for, whichever of them is read.
+const PARTS_OF_A_SYSTEM: [(&str, &str); 12] = [
     ("std", "os"),
     ("core", "os"),
     ("os", "unix"),
@@ -582,8 +591,45 @@ const PARTS_OF_A_SYSTEM: [(&str, &str); 10] = [
     ("os", "macos"),
     ("signal", "unix"),
     ("signal", "windows"),
+    ("env", "consts"),
     ("consts", "OS"),
     ("consts", "FAMILY"),
+    ("consts", "ARCH"),
+];
+
+/// The standard library's answers that differ by the system it was built
+/// for, said by their own names wherever they are written, as a signal's
+/// name is: a program's and a library's ending, from `std::env::consts`,
+/// and the separator of a path's parts, from `std::path`. Each is caught
+/// wherever it is read, as a value or to branch on: a name built from one,
+/// and one compared or matched, are told apart by what is done with them
+/// afterwards, which a reading of tokens cannot follow (`let windows =
+/// !EXE_SUFFIX.is_empty()`), so the guard does not try.
+const ANSWERS_OF_A_SYSTEM: [&str; 8] = [
+    "EXE_SUFFIX",
+    "EXE_EXTENSION",
+    "DLL_PREFIX",
+    "DLL_SUFFIX",
+    "DLL_EXTENSION",
+    "MAIN_SEPARATOR",
+    "MAIN_SEPARATOR_STR",
+    "is_separator",
+];
+
+/// What a build script reads to learn the system it builds for, in a
+/// string: Cargo's `CARGO_CFG_TARGET_OS` and every other
+/// `CARGO_CFG_TARGET_*`, and `CARGO_CFG_UNIX` and `CARGO_CFG_WINDOWS`.
+/// Such a script may emit a `cfg` of its own, which the code then asks
+/// for under a name the guard does not know: the reading is said
+/// wherever it is written.
+const READS_THE_SYSTEM: [&str; 3] = ["CARGO_CFG_TARGET_", "CARGO_CFG_UNIX", "CARGO_CFG_WINDOWS"];
+
+/// The words of Rust that may stand before `::` and are not a path's part:
+/// a path starts after them. `crate`, `self`, `super` and `Self` are parts.
+const KEYWORDS: [&str; 34] = [
+    "as", "async", "await", "box", "break", "const", "continue", "dyn", "else", "enum", "extern",
+    "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref",
+    "return", "static", "struct", "trait", "type", "unsafe", "use", "where", "while", "yield",
 ];
 
 /// The names of signals, which no code outside the seam says (decision
@@ -811,22 +857,91 @@ fn use_tree(read: &[(Token, usize)], at: &mut usize, prefix: &[Part], paths: &mu
     paths.push(path);
 }
 
+/// The names of the `cfg`s `source` emits of its own, as a build script
+/// does with `cargo:rustc-cfg=<name>` or `cargo::rustc-cfg=<name>`, read
+/// from its strings: each name a `cfg` of the workspace may then ask for.
+fn cfgs_emitted(source: &str) -> Vec<String> {
+    let mut emitted = Vec::new();
+    for (token, _) in tokens(source) {
+        let Token::Text(text) = token else { continue };
+        for (at, _) in text.match_indices("rustc-cfg=") {
+            let name: String = text[at + "rustc-cfg=".len()..]
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            if !name.is_empty() {
+                emitted.push(name);
+            }
+        }
+    }
+    emitted
+}
+
 /// The lines of `source`, the file `file` from the workspace's root, that
-/// name a system: a `cfg`, `cfg_attr` or `cfg!` that asks for one, read to
-/// its closing bracket over as many lines as it takes; a path, written out
+/// name a system: a `cfg`, `cfg_attr` or `cfg!` that asks for one, or for
+/// a `cfg` of `emitted`, those a build script of the workspace emits, read
+/// to its closing bracket over as many lines as it takes; `target_os` and
+/// the other names of a system's parts wherever they are written, as in a
+/// build script's `cfg_aliases!`; a path, written out, from `::` or not,
 /// or reached through a grouped `use`, that names what only one system
-/// has; and a signal's name. A comment and a string name nothing.
-fn lines_naming_a_system(file: &str, source: &str) -> Vec<usize> {
+/// has; a signal's name; one of the standard library's answers that differ
+/// by system; and a string a build script reads the system by. A comment
+/// and any other string name nothing.
+fn lines_naming_a_system(file: &str, source: &str, emitted: &[String]) -> Vec<usize> {
     let read = tokens(source);
     let word = |i: usize| match read.get(i) {
         Some((Token::Word(word), _)) => Some(word.as_str()),
         _ => None,
     };
     let mark = |i: usize, c: char| matches!(read.get(i), Some((Token::Mark(m), _)) if *m == c);
+    let before = |i: usize, back: usize, c: char| i.checked_sub(back).is_some_and(|k| mark(k, c));
+    // Whether the word at `i` goes on a path written before it: it follows
+    // `::`, and that follows a part, a name or `>` closing a generic
+    // (`Vec::<u8>::new`) or `)`. A `::` after a keyword, a lifetime, `->`,
+    // `=>`, any other mark, or nothing, starts a path: `::nix::x`.
+    let goes_on = |i: usize| {
+        i >= 3
+            && mark(i - 1, ':')
+            && mark(i - 2, ':')
+            && match read.get(i - 3) {
+                Some((Token::Word(part), _)) => {
+                    !KEYWORDS.contains(&part.as_str()) && !before(i, 4, '\'')
+                }
+                Some((Token::Mark('>'), _)) => !before(i, 4, '-') && !before(i, 4, '='),
+                Some((Token::Mark(')'), _)) => true,
+                _ => false,
+            }
+    };
+    // Whether the word at `k` asks for a system: a name a `cfg` asks by,
+    // but `target_arch = "wasm32"` in `stol-worker`.
+    let asks = |k: usize| {
+        word(k).is_some_and(|asked| {
+            ASKS_FOR_A_SYSTEM.contains(&asked)
+                && !(asked == "target_arch"
+                    && file.starts_with("crates/worker/")
+                    && mark(k + 1, '=')
+                    && matches!(read.get(k + 2), Some((Token::Text(text), _)) if text == "wasm32"))
+        })
+    };
     let mut named = Vec::new();
     let mut paths: Vec<(Vec<Part>, bool)> = Vec::new();
+    // The last token of the `cfg` read last: one within it is said on the
+    // `cfg`'s first line.
+    let mut in_cfg_to = None;
     for (i, (token, line)) in read.iter().enumerate() {
+        if let Token::Text(text) = token
+            && READS_THE_SYSTEM.iter().any(|asked| text.contains(asked))
+        {
+            named.push(*line);
+        }
         let Token::Word(name) = token else { continue };
+        let in_cfg = in_cfg_to.is_some_and(|to| i <= to);
+        if name.starts_with("target_") && asks(i) && !in_cfg {
+            named.push(*line);
+        }
+        if ANSWERS_OF_A_SYSTEM.contains(&name.as_str()) {
+            named.push(*line);
+        }
         if name == "cfg" || name == "cfg_attr" {
             let open = if name == "cfg" && mark(i + 1, '!') {
                 i + 2
@@ -844,17 +959,14 @@ fn lines_naming_a_system(file: &str, source: &str) -> Vec<usize> {
                         if depth == 0 {
                             break;
                         }
-                    } else if let Some(asked) = word(k) {
-                        let wasm = asked == "target_arch"
-                            && file.starts_with("crates/worker/")
-                            && mark(k + 1, '=')
-                            && matches!(read.get(k + 2), Some((Token::Text(text), _)) if text == "wasm32");
-                        if ASKS_FOR_A_SYSTEM.contains(&asked) && !wasm {
-                            named.push(*line);
-                        }
+                    } else if asks(k)
+                        || word(k).is_some_and(|asked| emitted.iter().any(|own| own == asked))
+                    {
+                        named.push(*line);
                     }
                     k += 1;
                 }
+                in_cfg_to = Some(k);
             }
         }
         if SIGNALS.contains(&name.as_str()) {
@@ -875,8 +987,7 @@ fn lines_naming_a_system(file: &str, source: &str) -> Vec<usize> {
             paths.push((vec![(named_crate.to_string(), line)], true));
         }
         // A path written out, from its first part.
-        let after_parts = i >= 2 && mark(i - 1, ':') && mark(i - 2, ':');
-        if !after_parts {
+        if !goes_on(i) {
             let mut path = vec![(name.clone(), *line)];
             let mut k = i + 1;
             while mark(k, ':') && mark(k + 1, ':') {
@@ -936,14 +1047,19 @@ fn named_outside_the_seam(root: &Path) -> std::io::Result<Vec<String>> {
         }
     }
     files.sort();
-    let mut named = Vec::new();
+    files.retain(|(from_root, _)| !may_name_a_system(from_root));
+    let mut sources = Vec::new();
     for (from_root, file) in files {
-        if may_name_a_system(&from_root) {
-            continue;
-        }
-        let source = std::fs::read_to_string(&file)?;
+        sources.push((from_root, std::fs::read_to_string(&file)?));
+    }
+    let emitted: Vec<String> = sources
+        .iter()
+        .flat_map(|(_, source)| cfgs_emitted(source))
+        .collect();
+    let mut named = Vec::new();
+    for (from_root, source) in &sources {
         let lines: Vec<&str> = source.lines().collect();
-        for number in lines_naming_a_system(&from_root, &source) {
+        for number in lines_naming_a_system(from_root, source, &emitted) {
             let line = lines.get(number - 1).map_or("", |line| line.trim());
             named.push(format!("{from_root}:{number}: {line}"));
         }
@@ -974,9 +1090,14 @@ fn decision_0054_point_7_no_source_names_a_system_outside_the_seam() -> TestResu
 /// file and line, in a crate's source and in its tests alike: a `cfg`, a
 /// `cfg_attr` and a `cfg!`, one written over several lines; a grouped
 /// `use`; a system's module of `std` or of `tokio::signal` with no `cfg`;
-/// the crates of one system; the system's name in `std::env::consts`; a
-/// signal's name. One named in the seam, in the two test files that may,
-/// in a comment or a string, or the wasm of `stol-worker`, is not.
+/// a path that starts with `::`, after a mark, a keyword, a lifetime, `->`
+/// or `=>`; the crates of one system; anything of `std::env::consts`, and
+/// the standard library's answers by system by their own names, read as a
+/// value or to branch; a signal's name; a build script that reads the
+/// system it builds for, or names a part of one in `cfg_aliases!`, and a
+/// `cfg` a build script emits, wherever it is asked for. One named in the
+/// seam, in the two test files that may, in a comment or a string, a path
+/// that goes on after `>` or `crate`, or the wasm of `stol-worker`, is not.
 #[test]
 fn decision_0054_point_7_a_system_named_outside_the_seam_is_said() -> TestResult {
     let scratch = Scratch::new("named")?;
@@ -1070,6 +1191,76 @@ fn decision_0054_point_7_a_system_named_outside_the_seam_is_said() -> TestResult
         "crates/core/src/lib.rs",
         "use std::{\n    os::windows::process::CommandExt,\n};\n",
     )?;
+    // A path that starts with `::`, after whatever may stand before one.
+    write(
+        "crates/tools/src/lib.rs",
+        concat!(
+            "fn a() { ::std::os::unix::fs::symlink(\"a\", \"b\"); }\n",
+            "fn b() { ::nix::sys::signal::killpg(p, s); }\n",
+            "async fn c() { let _ = ::tokio::signal::unix::signal(k); }\n",
+            "fn d() -> Vec<::libc::c_int> { Vec::new() }\n",
+            "fn e() -> ::rustix::fd::RawFd { 0 }\n",
+            "fn f(x: &'static ::nix::Pid) {}\n",
+            "fn g<'a>(x: &'a ::nix::Pid) {}\n",
+            "fn h() { return ::ctrlc::set_handler(f); }\n",
+            "fn i(x: u8) { match x { 0 => ::libc::exit(0), _ => {} } }\n",
+            "fn j() { let v = Vec::<u8>::new(); let w = crate::os::unix_like(); }\n",
+            "fn k() { let a = <T as ::core::default::Default>::default(); }\n",
+        ),
+    )?;
+    // The crates of one system the list first missed.
+    write(
+        "crates/engine/src/lib.rs",
+        concat!(
+            "use rustix::process::getpid;\n",
+            "fn a() { signal_hook::flag::register(1, f); }\n",
+            "fn b() { ctrlc::set_handler(f); }\n",
+            "windows_targets::link!(\"kernel32.dll\" \"system\" fn GetTickCount() -> u32);\n",
+            "fn c() { windows_link::link!(\"kernel32.dll\" \"system\" fn Sleep(ms: u32)); }\n",
+        ),
+    )?;
+    // The standard library's answers by system, as values and to branch.
+    write(
+        "crates/server/src/stol.rs",
+        concat!(
+            "fn a() -> bool { EXE_SUFFIX == \".exe\" }\n",
+            "fn b(n: &str) -> String { format!(\"{n}{}\", std::env::consts::EXE_SUFFIX) }\n",
+            "fn c() -> &'static str { std::env::consts::ARCH }\n",
+            "fn d() -> char { std::path::MAIN_SEPARATOR }\n",
+            "fn e(s: &str) -> bool { s.contains(std::path::is_separator) }\n",
+            "use std::env::consts::*;\n",
+            "fn f() -> &'static str { DLL_PREFIX }\n",
+            "fn g() { let _ = (EXE_EXTENSION, DLL_SUFFIX, DLL_EXTENSION, MAIN_SEPARATOR_STR); }\n",
+            "fn h() -> &'static str { \"EXE_SUFFIX in a string\" }\n",
+        ),
+    )?;
+    // A build script that reads the system and emits a `cfg` of its own,
+    // and the code that asks for that `cfg`.
+    write(
+        "crates/server/build.rs",
+        concat!(
+            "fn main() {\n",
+            "    let os = std::env::var(\"CARGO_CFG_TARGET_OS\").unwrap_or_default();\n",
+            "    let family = std::env::var(\"CARGO_CFG_TARGET_FAMILY\");\n",
+            "    let unix = std::env::var_os(\"CARGO_CFG_UNIX\").is_some();\n",
+            "    if os == \"windows\" { println!(\"cargo:rustc-cfg=on_win\"); }\n",
+            "    println!(\"cargo::rustc-cfg=family_like=\\\"x\\\"\");\n",
+            "    cfg_aliases::cfg_aliases! { apple: { target_vendor = \"apple\" } }\n",
+            "}\n",
+        ),
+    )?;
+    write(
+        "crates/server/src/http.rs",
+        concat!(
+            "#[cfg(on_win)]\n",
+            "fn a() {}\n",
+            "#[cfg(not(family_like = \"x\"))]\n",
+            "fn b() {}\n",
+            "#[cfg(test)]\n",
+            "fn c() -> bool { cfg!(on_win) }\n",
+            "fn d() -> &'static str { \"on_win\" }\n",
+        ),
+    )?;
 
     let named = named_outside_the_seam(&scratch.0)?;
 
@@ -1077,6 +1268,11 @@ fn decision_0054_point_7_a_system_named_outside_the_seam_is_said() -> TestResult
         named,
         [
             "crates/core/src/lib.rs:2: os::windows::process::CommandExt,",
+            "crates/engine/src/lib.rs:1: use rustix::process::getpid;",
+            "crates/engine/src/lib.rs:2: fn a() { signal_hook::flag::register(1, f); }",
+            "crates/engine/src/lib.rs:3: fn b() { ctrlc::set_handler(f); }",
+            "crates/engine/src/lib.rs:4: windows_targets::link!(\"kernel32.dll\" \"system\" fn GetTickCount() -> u32);",
+            "crates/engine/src/lib.rs:5: fn c() { windows_link::link!(\"kernel32.dll\" \"system\" fn Sleep(ms: u32)); }",
             "crates/host/src/lib.rs:1: extern crate libc;",
             "crates/host/src/lib.rs:2: fn a() { unsafe { libc::getpid() }; }",
             "crates/host/src/lib.rs:3: fn b() { windows_sys::Win32::Foundation::CloseHandle(0); }",
@@ -1086,16 +1282,40 @@ fn decision_0054_point_7_a_system_named_outside_the_seam_is_said() -> TestResult
             "crates/host/src/lib.rs:7: fn f() -> &'static str { std::env::consts::OS }",
             "crates/host/src/lib.rs:8: use process_wrap::tokio::JobObject;",
             "crates/host/src/lib.rs:10: #[cfg(target_arch = \"x86_64\")]",
+            "crates/server/build.rs:2: let os = std::env::var(\"CARGO_CFG_TARGET_OS\").unwrap_or_default();",
+            "crates/server/build.rs:3: let family = std::env::var(\"CARGO_CFG_TARGET_FAMILY\");",
+            "crates/server/build.rs:4: let unix = std::env::var_os(\"CARGO_CFG_UNIX\").is_some();",
+            "crates/server/build.rs:7: cfg_aliases::cfg_aliases! { apple: { target_vendor = \"apple\" } }",
             "crates/server/src/command.rs:10: #[cfg_attr(unix, path = \"u.rs\")]",
             "crates/server/src/command.rs:12: #[cfg(any(",
             "crates/server/src/command.rs:20: #[cfg(not(windows))]",
+            "crates/server/src/http.rs:1: #[cfg(on_win)]",
+            "crates/server/src/http.rs:3: #[cfg(not(family_like = \"x\"))]",
+            "crates/server/src/http.rs:6: fn c() -> bool { cfg!(on_win) }",
             "crates/server/src/main.rs:3: os::unix::process::CommandExt,",
             "crates/server/src/main.rs:5: use tokio::signal::{self, unix::SignalKind};",
             "crates/server/src/main.rs:7: let _terminate = tokio::signal::unix::signal(SignalKind::terminate());",
             "crates/server/src/main.rs:8: let _ = tokio::signal::windows::ctrl_break();",
             "crates/server/src/main.rs:9: let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGTERM);",
             "crates/server/src/main/tests.rs:1: #[cfg(windows)]",
+            "crates/server/src/stol.rs:1: fn a() -> bool { EXE_SUFFIX == \".exe\" }",
+            "crates/server/src/stol.rs:2: fn b(n: &str) -> String { format!(\"{n}{}\", std::env::consts::EXE_SUFFIX) }",
+            "crates/server/src/stol.rs:3: fn c() -> &'static str { std::env::consts::ARCH }",
+            "crates/server/src/stol.rs:4: fn d() -> char { std::path::MAIN_SEPARATOR }",
+            "crates/server/src/stol.rs:5: fn e(s: &str) -> bool { s.contains(std::path::is_separator) }",
+            "crates/server/src/stol.rs:6: use std::env::consts::*;",
+            "crates/server/src/stol.rs:7: fn f() -> &'static str { DLL_PREFIX }",
+            "crates/server/src/stol.rs:8: fn g() { let _ = (EXE_EXTENSION, DLL_SUFFIX, DLL_EXTENSION, MAIN_SEPARATOR_STR); }",
             "crates/server/tests/kill.rs:1: use nix::unistd::Pid;",
+            "crates/tools/src/lib.rs:1: fn a() { ::std::os::unix::fs::symlink(\"a\", \"b\"); }",
+            "crates/tools/src/lib.rs:2: fn b() { ::nix::sys::signal::killpg(p, s); }",
+            "crates/tools/src/lib.rs:3: async fn c() { let _ = ::tokio::signal::unix::signal(k); }",
+            "crates/tools/src/lib.rs:4: fn d() -> Vec<::libc::c_int> { Vec::new() }",
+            "crates/tools/src/lib.rs:5: fn e() -> ::rustix::fd::RawFd { 0 }",
+            "crates/tools/src/lib.rs:6: fn f(x: &'static ::nix::Pid) {}",
+            "crates/tools/src/lib.rs:7: fn g<'a>(x: &'a ::nix::Pid) {}",
+            "crates/tools/src/lib.rs:8: fn h() { return ::ctrlc::set_handler(f); }",
+            "crates/tools/src/lib.rs:9: fn i(x: u8) { match x { 0 => ::libc::exit(0), _ => {} } }",
         ]
     );
     Ok(())
