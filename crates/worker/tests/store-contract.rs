@@ -368,6 +368,11 @@ impl Drop for Files {
     fn drop(&mut self) {
         for path in &self.0 {
             let _ = std::fs::remove_file(path);
+            // The lock file a journal opened by its path makes beside it
+            // (decision 0057).
+            let mut lock = path.as_os_str().to_owned();
+            lock.push(".lock");
+            let _ = std::fs::remove_file(lock);
         }
     }
 }
@@ -389,7 +394,7 @@ fn stol_exit_journal_keeps_numbers_across_a_reopen() -> TestResult {
     let mut files = Files(Vec::new());
     let path = files.next();
     let mut before = Journal::<Value>::open(&path)?;
-    numbers_are_kept_across_a_reopen(&mut before, |_| Ok(Journal::open(&path)?))
+    numbers_are_kept_across_a_reopen(&mut before, |_| Ok(Journal::open_unlocked(&path)?))
 }
 
 /// **`STOL-exit`.** The SQLite store opened again over the same database.
@@ -415,7 +420,7 @@ fn stol_gone_journal_keeps_it_gone_across_a_reopen() -> TestResult {
     let mut files = Files(Vec::new());
     let path = files.next();
     let mut before = Journal::<Value>::open(&path)?;
-    gone_is_kept_across_a_reopen(&mut before, |_| Ok(Journal::open(&path)?))
+    gone_is_kept_across_a_reopen(&mut before, |_| Ok(Journal::open_unlocked(&path)?))
 }
 
 /// **`STOL-gone`.** The SQLite store opened again over the same database.

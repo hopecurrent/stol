@@ -356,6 +356,31 @@ fn stol_host_journal_saved_before_log_is_not_read() -> TestResult {
     Ok(())
 }
 
+/// **`STOL-writer`**; decision 0057, point 5, as the third review of
+/// section 39 changed it. A journal takes its own lock when it opens: a
+/// second journal opened over the same file while the first is open is
+/// refused, of kind `ResourceBusy`, and opens once the first is dropped.
+/// A journal opened unlocked, as the store contract opens one again, takes
+/// no lock, and opens while the lock is held.
+#[test]
+fn stol_writer_a_second_journal_over_one_file_is_refused() -> TestResult {
+    let file = JournalFile::new("locked");
+
+    let first = Journal::<Value>::open(file.path())?;
+    let second = Journal::<Value>::open(file.path()).map(drop);
+    let unlocked = Journal::<Value>::open_unlocked(file.path()).map(drop);
+    drop(first);
+    let after = Journal::<Value>::open(file.path()).map(drop);
+
+    let Err(refused) = second else {
+        return Err("a second journal opened while the first held the lock".into());
+    };
+    assert_eq!(refused.kind(), io::ErrorKind::ResourceBusy, "{refused}");
+    unlocked?;
+    after?;
+    Ok(())
+}
+
 /// The records the stol at the address holds, as they stand: what
 /// `GET /records` serves.
 async fn holds(client: &reqwest::Client, base: &str) -> Result<Vec<AsItStands>, reqwest::Error> {
