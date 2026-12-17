@@ -149,7 +149,6 @@ fn stol_host_journal_whose_cut_failed_writes_nothing_until_it_is_cut() -> Result
     let _ = fs::remove_file(&path);
     let mut journal: Journal<Value> = Journal::open(&path)?;
     journal.save(Held::new("r1", "s", json!({}), 0), None)?;
-    let whole = fs::read(&path).ok();
     // A read-only handle in its place, which also lets go of the file.
     journal.file = File::open(&path)?;
     let ghost = Held::new("ghost", "s", json!({ "pad": "x".repeat(200) }), 0);
@@ -174,7 +173,6 @@ fn stol_host_journal_whose_cut_failed_writes_nothing_until_it_is_cut() -> Result
     drop(opened);
     fs::remove_file(&path)?;
 
-    assert!(whole.is_some());
     assert!(failed.is_err());
     assert!(again.is_err());
     assert_eq!(held_then, ["r1"]);

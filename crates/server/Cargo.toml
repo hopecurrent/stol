@@ -47,7 +47,7 @@ path = "src/main.rs"
 # Test code, beside the tests that use it: never released, as a release,
 # the host image and the README each build `--bin stol` alone. Cargo gives a
 # test the path of a binary target of its own package only, so it is one;
-# `cargo install` of this package would install it too (finding 167).
+# `cargo install` of this package would install it too (finding 168).
 [[bin]]
 name = "stand-in"
 path = "tests/support/stand-in.rs"
