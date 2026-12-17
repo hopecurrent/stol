@@ -59,6 +59,16 @@ limit, and stops on Ctrl-C.
 - `./check` and `scripts/` are shell. They run under Git's `sh`; whether every step of them
   passes on Windows is plan item 39.3.
 - Whether a line could be run by another shell on Windows.
+- A file with a `#!` line for another program. On Unix the system reads the line, so a leaf
+  written in Python runs. On Windows a file that Windows does not run by its ending is run by
+  `sh` (point 5), which reads it as a shell script, whatever its `#!` says. A weave that must
+  run on both systems writes such a leaf as a line, `python leaves/x`, or as a shell script.
+  Read 2026-12-17 in review: a Perl file run this way did the wrong thing and ended with
+  status 0.
+- What Git's `sh` does to an argument that looks like a Unix path when it starts a Windows
+  program: `/tmp/x` becomes the Windows path of its own `/tmp`, and `/c/x` becomes `C:/x`. It is
+  `sh`'s doing, on every line it runs, and stol leaves it. `MSYS_NO_PATHCONV=1` in a weave's
+  environment turns it off.
 
 ## Consequences
 
