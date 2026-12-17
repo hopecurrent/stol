@@ -1,7 +1,8 @@
 /target
 **/*.rs.bk
-# Where the example threadings keep their stols' records.
+# Where the example threadings keep their stols' records, and their locks.
 /*.journal
+/*.journal.lock
 # What building and running the Worker leaves behind.
 /crates/worker/build
 /crates/worker/.wrangler

@@ -83,7 +83,7 @@ use stol_engine::define::Weave;
 use tokio::net::{TcpListener, ToSocketAddrs};
 
 use crate::command::{self, Leaves};
-use crate::journal::Journal;
+use crate::journal::{Journal, Lock};
 use crate::stol::{self, HostConfig, RunningStol};
 use stol_host::threading::Settled;
 pub use stol_host::threading::{FromEnv, Threading, Token, WrittenLeaf};
@@ -302,8 +302,9 @@ fn read_weave(path: &Path) -> io::Result<(Weave, String)> {
 /// not pass.
 ///
 /// With a `journal` the stol keeps its records in that file and carries on
-/// from it when it starts again ([`Journal`]); with none it keeps them in
-/// memory.
+/// from it when it starts again ([`Journal`]), holding its lock while it
+/// runs, so a second stol over the same file does not start
+/// (`STOL-writer`); with none it keeps them in memory, and takes no lock.
 ///
 /// The weave's `leaves/` folder is beside its file: that is where the
 /// host looks for an effect's command when the threading names none and
@@ -320,7 +321,7 @@ fn read_weave(path: &Path) -> io::Result<(Weave, String)> {
 ///
 /// An [`io::Error`] when the weave's document cannot be read or is not
 /// a stol, when a command it names is missing, when the journal cannot be
-/// opened, and as [`stol::start`].
+/// opened or its lock cannot be taken, and as [`stol::start`].
 pub fn start_on(
     path: &Path,
     listener: TcpListener,
@@ -355,7 +356,10 @@ fn start_named(
         )));
     }
     match journal {
-        Some(file) => stol::start(listener, parts, Journal::open(file)?, config),
+        Some(file) => {
+            let lock = Lock::take(file)?;
+            stol::start_locked(listener, parts, Journal::open(file)?, config, Some(lock))
+        }
         None => stol::start(listener, parts, MemoryStore::new(), config),
     }
 }

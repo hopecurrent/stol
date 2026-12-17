@@ -70,6 +70,7 @@ use crate::{
     command::{self, Leaves},
     events::Events,
     http::{self, Fetch},
+    journal::Lock,
 };
 
 /// The host this module carries out, over the store `S`.
@@ -237,6 +238,9 @@ struct Hosted<R, S> {
     image: Option<String>,
     /// The variables each container is handed, by name.
     variables: Vec<String>,
+    /// The journal's lock, when the store is a journal (`STOL-writer`):
+    /// held as long as the store is, and let go with it.
+    _lock: Option<Lock>,
 }
 
 impl<R, S> Hosted<R, S>
@@ -452,6 +456,22 @@ where
     R: Record,
     S: Kept<R>,
 {
+    start_locked(listener, parts, store, config, None)
+}
+
+/// [`start`] the stol, holding `lock`, the lock of the journal `store` is,
+/// for as long as the store is held (`STOL-writer`).
+pub(crate) fn start_locked<R, S>(
+    listener: TcpListener,
+    parts: StolParts<R>,
+    store: S,
+    config: HostConfig,
+    lock: Option<Lock>,
+) -> Result<RunningStol, std::io::Error>
+where
+    R: Record,
+    S: Kept<R>,
+{
     let bound = listener.local_addr()?;
     let base_url = base_url(&listener)?;
     let stol = shared::placed(parts, &base_url).map_err(std::io::Error::other)?;
@@ -493,6 +513,7 @@ where
         events,
         image: config.image,
         variables: config.variables,
+        _lock: lock,
     });
 
     let app = http::router(Arc::new(Arc::clone(&hosted)));
