@@ -1213,12 +1213,14 @@ mod unix {
 /// What only Windows means.
 #[cfg(windows)]
 mod windows {
+    use std::process::Stdio;
     use std::time::Duration;
 
-    use serde_json::json;
+    use serde_json::{Value, json};
     use stol_core::Exited;
     use stol_host::host::End;
     use stol_server::command::run_list;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
     use super::{
         Leaves, Line, PATIENCE, Scratch, TestResult, asked_of_a_closed_port, checker, checking,
@@ -1282,8 +1284,8 @@ mod windows {
             .await?
             .ok_or("the binary started with no sh")?;
         let why = format!(
-            "state \"checking\": command \"check\": {}: it cannot be run: it is run by `sh`, \
-             and no `sh` is found on the PATH",
+            "state \"checking\": command \"check\": {}: it cannot be run: Windows does not run \
+             a file with this ending, so it is run by `sh`, and no `sh` is found on the PATH",
             leaf.display()
         );
         assert!(said.contains(&why), "{said}");
@@ -1346,6 +1348,83 @@ mod windows {
 
         assert_eq!(done.exited(), Exited::Completed, "{}", done.said());
         assert_eq!(String::from_utf8_lossy(&done.stdout), "by cmd a\r\n");
+        Ok(())
+    }
+
+    /// **`STOL-command`** / **`STOL-verb`**; decision 0054, point 5. On
+    /// Windows a list whose program is one Windows finds by its name,
+    /// `cmd`, is started as it is, not by `sh`, each item after it one
+    /// argument: `cmd /c "echo hi"` prints `hi`.
+    #[tokio::test]
+    async fn decision_0054_point_5_a_program_windows_finds_is_started_as_it_is() -> TestResult {
+        let list = ["cmd", "/c", "echo hi"].map(str::to_string);
+
+        let done = run_list(&list, Duration::from_secs(20), Vec::new()).await;
+
+        assert_eq!(done.exited(), Exited::Completed, "{}", done.said());
+        assert_eq!(String::from_utf8_lossy(&done.stdout), "hi\r\n");
+        Ok(())
+    }
+
+    /// **`STOL-command`**; decision 0054, point 4. On Windows a stol whose
+    /// own `PATH` holds no `sh` starts a weave whose command is a line, and
+    /// says so when the line is first run: the command could not be
+    /// started, the record takes its failed way, and the stol says what
+    /// is run by `sh` and where Git for Windows keeps one.
+    #[tokio::test]
+    async fn decision_0054_point_4_a_line_with_no_sh_says_so() -> TestResult {
+        let scratch = Scratch::new("line-no-sh")?;
+        let no_sh = scratch.at("empty");
+        std::fs::create_dir_all(&no_sh)?;
+        let weave = json!({
+            "weavecode": 0.1,
+            "start": "checking",
+            "state": {
+                "checking": { "run": "echo hi", "move": [{ "completed": "done" }, { "failed": "broken" }] },
+                "done": {}, "broken": {}
+            }
+        });
+        let file = scratch.at("weave.json");
+        std::fs::write(&file, weave.to_string())?;
+        let mut stol = tokio::process::Command::new(env!("CARGO_BIN_EXE_stol"))
+            .arg(&file)
+            .args(["--port", "0"])
+            .env("PATH", &no_sh)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()?;
+        let stdout = stol.stdout.take().ok_or("the stol has no stdout")?;
+        let mut stderr = stol.stderr.take().ok_or("the stol has no stderr")?;
+        let mut lines = BufReader::new(stdout).lines();
+        let base = loop {
+            let line = lines.next_line().await?.ok_or("the stol never listened")?;
+            if let Some((_, url)) = line.split_once(" listening on ") {
+                break url.to_string();
+            }
+        };
+        let records = format!("{base}/records");
+        let client = reqwest::Client::new();
+        client.post(&records).json(&json!({})).send().await?;
+        let mut state = String::new();
+        for _ in 0..2_000 {
+            let held: Value = client.get(&records).send().await?.json().await?;
+            state = held[0]["state"].as_str().unwrap_or_default().to_string();
+            if !["", "checking"].contains(&state.as_str()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        stol.kill().await?;
+        let mut said = String::new();
+        stderr.read_to_string(&mut said).await?;
+
+        assert_eq!(state, "broken");
+        let why = "no `sh` is found on the PATH: a line, a list that names `sh`, and a file \
+                   whose name does not end as Windows runs one (`.exe`, `.com`, `.cmd`, `.bat`) \
+                   are each run by `sh`; Git for Windows has one in its `usr\\bin` folder";
+        assert!(said.contains(why), "{said}");
         Ok(())
     }
 }

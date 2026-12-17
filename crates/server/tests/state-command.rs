@@ -374,8 +374,9 @@ const SAYS_ITS_ARGUMENTS: &str = r#"printf '%s:' "$#"; printf '[%s]' "$@""#;
 /// Arguments a shell, Windows' own command line or a program's reading of
 /// it could change: quotes, wildcards, what a shell or `cmd` would expand,
 /// nothing at all, a space, backslashes two and three together, a trailing
-/// backslash, and a path of a share on another machine.
-const AS_WRITTEN: [&str; 12] = [
+/// backslash, two backslashes alone, backslashes before a double quote,
+/// a share on another machine and a path in it, and all of these at once.
+const AS_WRITTEN: [&str; 17] = [
     "'",
     "\"",
     "*",
@@ -387,7 +388,12 @@ const AS_WRITTEN: [&str; 12] = [
     r"a\\b",
     r"a\\\b",
     "a\\",
+    r"\\",
+    r#"a\"b"#,
+    r#"a\\"b"#,
+    r"\\server\share\",
     r"\\server\share\x",
+    r#"it's "q" \ *.txt"#,
 ];
 
 /// [`AS_WRITTEN`], and two paths in `scratch`, one with a space in its
