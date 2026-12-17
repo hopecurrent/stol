@@ -379,6 +379,10 @@ fn run_keeps_records_in_the_data_file_across_a_restart() -> Result<(), Failure> 
     let after = run(with_data(), work_items);
     let without = run(hosted(), work_items);
     let _ = std::fs::remove_file(&file);
+    // The lock file the stol made beside its journal (decision 0057).
+    let mut lock = file.into_os_string();
+    lock.push(".lock");
+    let _ = std::fs::remove_file(lock);
 
     assert!(written? > 0);
     assert_eq!(after??, ["1", "2", "3"]);

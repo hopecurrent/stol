@@ -10,7 +10,8 @@
 mod program;
 
 use std::error::Error;
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -22,7 +23,8 @@ use tokio::process::{Child, Command};
 
 type TestResult = Result<(), Box<dyn Error + Send + Sync>>;
 
-/// A file in the temporary directory, removed when dropped.
+/// A file in the temporary directory, removed when dropped, with the lock
+/// file a stol given it as its `--data` makes beside it (decision 0057).
 struct Scratch(PathBuf);
 
 impl Scratch {
@@ -43,6 +45,50 @@ impl Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_file(lock_of(&self.0));
+    }
+}
+
+/// The lock file of the journal `data`: its name with `.lock` added, in
+/// the same folder (decision 0057, point 1).
+fn lock_of(data: &Path) -> PathBuf {
+    let mut name = data.as_os_str().to_owned();
+    name.push(".lock");
+    PathBuf::from(name)
+}
+
+/// A folder of its own in the temporary directory, removed with all it
+/// holds when dropped.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> std::io::Result<Self> {
+        let path = std::env::temp_dir().join(format!("stol-binary-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path)?;
+        Ok(Self(path))
+    }
+
+    /// The path of `name` here.
+    fn at(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
+    /// A weave here whose record goes from `new` to `done` at once: its
+    /// path.
+    fn weave(&self) -> std::io::Result<PathBuf> {
+        let path = self.at("weave.json");
+        std::fs::write(
+            &path,
+            r#"{ "weavecode": 0.1, "start": "new", "state": { "new": { "move": [{ "go": "done" }] }, "done": {} } }"#,
+        )?;
+        Ok(path)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -448,5 +494,207 @@ async fn stol_writer_a_second_stol_over_one_file_does_not_start() -> TestResult 
     let held = reqwest::get(format!("{base}{RECORDS_PATH}")).await?;
     assert_eq!(held.status().as_u16(), 200);
     third.kill().await?;
+    Ok(())
+}
+
+/// The arguments that start a stol on `weave`, on a free port, keeping
+/// its records in `data`.
+fn with_data<'a>(weave: &'a Path, data: &'a Path) -> [&'a OsStr; 5] {
+    [
+        weave.as_os_str(),
+        "--port".as_ref(),
+        "0".as_ref(),
+        "--data".as_ref(),
+        data.as_os_str(),
+    ]
+}
+
+/// The real binary run with `args` in the folder `folder`, which must not
+/// start: what it said on its standard error as it ended with failure.
+async fn refused(args: &[&OsStr], folder: &Path) -> Result<String, Box<dyn Error + Send + Sync>> {
+    let output = Command::new(env!("CARGO_BIN_EXE_stol"))
+        .args(args)
+        .current_dir(folder)
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let output = tokio::time::timeout(Duration::from_secs(20), output)
+        .await
+        .map_err(|_| "the stol started")??;
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    if output.status.success() {
+        return Err(format!("the stol ended with success: {stderr}").into());
+    }
+    Ok(stderr)
+}
+
+/// Post one record to the stol at `base`, and wait, for a bounded time,
+/// until it is `done`: what the stol writes of it is then written.
+async fn one_done(base: &str) -> TestResult {
+    let client = reqwest::Client::new();
+    let posted = client
+        .post(format!("{base}{RECORDS_PATH}"))
+        .json(&json!({ "kept": "in the journal" }))
+        .send()
+        .await?;
+    assert_eq!(posted.status().as_u16(), 201);
+    for _ in 0..2_000 {
+        let held: Vec<AsItStands> = client
+            .get(format!("{base}{RECORDS_PATH}"))
+            .send()
+            .await?
+            .json()
+            .await?;
+        if held.iter().any(|one| one.state == "done") {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    Err("the record never reached done".into())
+}
+
+/// **`STOL-writer`**; decision 0057, point 2. While a stol runs with
+/// `--data`, another program reads its journal and copies it, on every
+/// system: the journal is not locked. What it reads, and the copy, are
+/// what the stol wrote: the bytes the file holds once the stol has ended.
+#[tokio::test]
+async fn decision_0057_the_journal_is_read_and_copied_while_a_stol_runs() -> TestResult {
+    let folder = Folder::new("read-while-running")?;
+    let weave = folder.weave()?;
+    let data = folder.at("kept.journal");
+    let copy = folder.at("copy.journal");
+    let (mut stol, base) = listening(&with_data(&weave, &data)).await?;
+    one_done(&base).await?;
+
+    let read = std::fs::read(&data);
+    let copied = std::fs::copy(&data, &copy);
+    stol.kill().await?;
+    let written = std::fs::read(&data)?;
+
+    assert!(!written.is_empty());
+    assert_eq!(read?, written);
+    copied?;
+    assert_eq!(std::fs::read(&copy)?, written);
+    Ok(())
+}
+
+/// **`STOL-writer`**; decision 0057, points 1, 3 and 4. A stol started
+/// with `--data` makes the lock file beside the journal, the journal's
+/// name with `.lock` added, and it holds nothing; killed, with no chance to
+/// tidy up, the stol leaves it there, still empty.
+#[tokio::test]
+async fn decision_0057_the_lock_file_is_beside_the_journal_empty_and_stays() -> TestResult {
+    let folder = Folder::new("lock-file")?;
+    let weave = folder.weave()?;
+    let data = folder.at("kept.journal");
+    let lock = folder.at("kept.journal.lock");
+    let (mut stol, base) = listening(&with_data(&weave, &data)).await?;
+    one_done(&base).await?;
+
+    let running = std::fs::metadata(&lock).map(|found| (found.is_file(), found.len()));
+    stol.kill().await?;
+    let killed = std::fs::metadata(&lock).map(|found| (found.is_file(), found.len()));
+
+    assert_eq!(running?, (true, 0));
+    assert_eq!(killed?, (true, 0));
+    Ok(())
+}
+
+/// **`STOL-writer`**; decision 0057, point 3. A lock file stops no one by
+/// being there: one made before any stol ran, holding words of its own,
+/// does not stop a stol's start, nor does the one a killed stol left.
+#[tokio::test]
+async fn decision_0057_a_lock_file_left_behind_does_not_stop_a_start() -> TestResult {
+    let folder = Folder::new("left-lock")?;
+    let weave = folder.weave()?;
+    let data = folder.at("kept.journal");
+    let lock = folder.at("kept.journal.lock");
+    std::fs::write(&lock, "made by hand, before any stol")?;
+    let args = with_data(&weave, &data);
+
+    let (mut first, base) = listening(&args).await?;
+    one_done(&base).await?;
+    first.kill().await?;
+    let left = lock.is_file();
+    let (mut second, base) = listening(&args).await?;
+    let held: Vec<AsItStands> = reqwest::get(format!("{base}{RECORDS_PATH}"))
+        .await?
+        .json()
+        .await?;
+    second.kill().await?;
+
+    assert!(left);
+    assert_eq!(held.len(), 1);
+    Ok(())
+}
+
+/// **`STOL-writer`**; decision 0057, point 6. A second stol given another
+/// spelling of the path of the journal another stol keeps, relative to
+/// its own folder or with `..` in it, finds the same lock and does not
+/// start; it names the file as it was given. The first serves on.
+#[tokio::test]
+async fn decision_0057_another_spelling_of_the_journal_does_not_start_a_second_stol() -> TestResult
+{
+    let folder = Folder::new("spelled")?;
+    std::fs::create_dir_all(folder.at("sub"))?;
+    let weave = folder.weave()?;
+    let data = folder.at("kept.journal");
+    let (mut first, base) = listening(&with_data(&weave, &data)).await?;
+
+    let spellings = [
+        PathBuf::from("kept.journal"),
+        Path::new("sub").join("..").join("kept.journal"),
+        folder.at("sub").join("..").join("kept.journal"),
+    ];
+    let mut said = Vec::new();
+    for spelled in &spellings {
+        said.push(refused(&with_data(&weave, spelled), &folder.0).await);
+    }
+    let served = one_done(&base).await;
+    first.kill().await?;
+
+    for (spelled, said) in spellings.iter().zip(said) {
+        let said = said?;
+        let why = format!(
+            "stol: another stol is running with its records in {}",
+            spelled.display()
+        );
+        assert!(said.contains(&why), "{}: {said}", spelled.display());
+    }
+    served
+}
+
+/// **`STOL-writer`**; decision 0057, consequences. A stol whose journal is
+/// in a folder this account cannot make a file in does not start, though
+/// the journal there can be written: the lock file cannot be made. It says
+/// so, naming the journal and its lock file. The folder is made so as a
+/// person's own folder is (`program::unwritable`), and given back after.
+#[tokio::test]
+async fn decision_0057_a_journal_in_a_folder_that_cannot_be_written_does_not_start() -> TestResult {
+    let folder = Folder::new("unwritable")?;
+    let weave = folder.weave()?;
+    let kept = folder.at("kept");
+    std::fs::create_dir_all(&kept)?;
+    let data = kept.join("kept.journal");
+    std::fs::write(&data, "")?;
+
+    let unwritable = program::unwritable(&kept)?;
+    let said = refused(&with_data(&weave, &data), &folder.0).await;
+    let writable = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&data)
+        .map(drop);
+    let lock_made = lock_of(&data).exists();
+    drop(unwritable);
+
+    let said = said?;
+    writable?;
+    assert!(!lock_made);
+    let of = format!("stol: the lock file of {}, ", data.display());
+    assert!(said.contains(&of), "{said}");
+    assert!(
+        said.contains("kept.journal.lock, cannot be made or locked: "),
+        "{said}"
+    );
     Ok(())
 }

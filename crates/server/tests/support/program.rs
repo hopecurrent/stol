@@ -31,6 +31,11 @@
 //!   the way a person tells it: on Unix a request to terminate, `SIGTERM`;
 //!   on Windows Ctrl-Break, sent to the program's own process group,
 //!   which it was started in for that.
+//! - **A folder this account cannot make a file in** ([`unwritable`]) is
+//!   made so as a person's own folder is, and given back when dropped: on
+//!   Unix its write bits are taken away; on Windows the account is denied,
+//!   on that folder alone, the rights to add a file and a folder to it,
+//!   with Windows' own `icacls`. What the folder holds is left as it was.
 //!
 //! - **A program is made once, whole, and never written while it runs**
 //!   ([`made`]): a `sh` started for it writes it beside its place, gives it
@@ -304,5 +309,132 @@ fn sent(success: bool) -> io::Result<()> {
         Ok(())
     } else {
         Err(io::Error::other("the request to stop could not be sent"))
+    }
+}
+
+/// A folder this account cannot make a file or a folder in, made so by
+/// [`unwritable`], until this is dropped.
+pub struct Unwritable {
+    /// The folder.
+    folder: PathBuf,
+    /// The account denied, as Windows names it: its security identifier.
+    #[cfg(windows)]
+    account: String,
+}
+
+/// Make `folder` one this account cannot make a file or a folder in, as a
+/// person's own folder can be, until what is returned is dropped: on Unix
+/// its write bits are taken away. The files it holds can still be written.
+///
+/// # Errors
+///
+/// When the folder cannot be made so, or this account can still make a
+/// file in it afterwards, as `root` can in every folder.
+#[cfg(unix)]
+pub fn unwritable(folder: impl AsRef<Path>) -> io::Result<Unwritable> {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = folder.as_ref().to_path_buf();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555))?;
+    Unwritable { folder }.checked()
+}
+
+/// Make `folder` one this account cannot make a file or a folder in, as a
+/// person's own folder can be, until what is returned is dropped: on
+/// Windows the account is denied, on that folder alone and not on what it
+/// holds, the rights to add a file (`WD`) and a folder (`AD`) to it, by
+/// Windows' own `icacls`. The files it holds can still be written, and the
+/// folder can still be deleted: the right to delete what it holds is not
+/// denied.
+///
+/// # Errors
+///
+/// When this account's identifier cannot be read, `icacls` fails, or this
+/// account can still make a file in the folder afterwards.
+#[cfg(windows)]
+pub fn unwritable(folder: impl AsRef<Path>) -> io::Result<Unwritable> {
+    // `whoami /user /fo csv /nh` prints `"<domain>\<name>","<SID>"`.
+    let output = std::process::Command::new(windows_program("whoami"))
+        .args(["/user", "/fo", "csv", "/nh"])
+        .output()?;
+    let said = String::from_utf8_lossy(&output.stdout);
+    let account = said
+        .trim()
+        .rsplit(',')
+        .next()
+        .map(|field| field.trim_matches('"').to_string())
+        .filter(|field| field.starts_with("S-"))
+        .ok_or_else(|| io::Error::other(format!("whoami named no account: {said}")))?;
+    let folder = folder.as_ref().to_path_buf();
+    icacls(&folder, &["/deny", &format!("*{account}:(WD,AD)")])?;
+    Unwritable { folder, account }.checked()
+}
+
+/// The program `name` in Windows' own folder, `System32`, so that a
+/// program of the same name on the `PATH`, as Git's, is not the one run.
+#[cfg(windows)]
+fn windows_program(name: &str) -> PathBuf {
+    std::env::var_os("SystemRoot").map_or_else(
+        || PathBuf::from(name),
+        |root| {
+            Path::new(&root)
+                .join("System32")
+                .join(format!("{name}.exe"))
+        },
+    )
+}
+
+/// Run Windows' `icacls` on `folder` with `arguments`.
+#[cfg(windows)]
+fn icacls(folder: &Path, arguments: &[&str]) -> io::Result<()> {
+    let output = std::process::Command::new(windows_program("icacls"))
+        .arg(folder)
+        .args(arguments)
+        .output()?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "icacls {} {arguments:?}: {}",
+            folder.display(),
+            String::from_utf8_lossy(&output.stdout)
+        )))
+    }
+}
+
+impl Unwritable {
+    /// This, when no file can be made in the folder; else the folder given
+    /// back and an error.
+    fn checked(self) -> io::Result<Self> {
+        let probe = self.folder.join("stol-test-probe");
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe)
+        {
+            Ok(made) => {
+                drop(made);
+                let _ = std::fs::remove_file(&probe);
+                Err(io::Error::other(format!(
+                    "{} could not be made a folder this account cannot write in",
+                    self.folder.display()
+                )))
+            }
+            Err(_) => Ok(self),
+        }
+    }
+}
+
+impl Drop for Unwritable {
+    /// The folder given back: on Unix its write bit, for its owner.
+    #[cfg(unix)]
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.folder, std::fs::Permissions::from_mode(0o755));
+    }
+
+    /// The folder given back: on Windows the denial removed.
+    #[cfg(windows)]
+    fn drop(&mut self) {
+        let _ = icacls(&self.folder, &["/remove:d", &format!("*{}", self.account)]);
     }
 }

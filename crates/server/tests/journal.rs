@@ -25,7 +25,9 @@ use stol_server::{http::RECORDS_PATH, journal::Journal, stol::HostConfig, thread
 type Failure = Box<dyn Error + Send + Sync>;
 type TestResult = Result<(), Failure>;
 
-/// A journal file in the system's temporary directory, removed when dropped.
+/// A journal file in the system's temporary directory, removed when
+/// dropped, with the lock file a stol keeping its records there makes
+/// beside it (decision 0057).
 struct JournalFile(PathBuf);
 
 impl JournalFile {
@@ -58,6 +60,9 @@ impl JournalFile {
 impl Drop for JournalFile {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
+        let mut lock = self.0.as_os_str().to_owned();
+        lock.push(".lock");
+        let _ = fs::remove_file(lock);
     }
 }
 
