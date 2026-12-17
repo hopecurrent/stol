@@ -317,20 +317,30 @@ pub fn commands_refused(commands: &[stol_engine::Command]) -> Option<String> {
     ))
 }
 
-/// Whether `line` is a name a command may be looked up by: not empty, no
-/// `/`, no `\` and no white space in it, and not `.` or `..`.
+/// **`STOL-command`.** Whether `line`, a command line or a list's first
+/// item, holds a path: a `/` or a `\` in it, the one rule for every system
+/// and every place.
 ///
 /// `\` divides a path's folders on Windows, and `/` on every system. Both
 /// make a path, not a name, wherever the host runs, as the same weave and
 /// threading run on a laptop of either system, in an image and on a
-/// Worker: a line is not a name on one and a path on another. On Unix a
-/// file's name may hold a `\`, and such a name is no longer looked up in
-/// the leaves folder; no weave that runs on Windows could name one there.
+/// Worker: a line is not a name on one and a path on another, and the
+/// system a place was built for is never asked. On Unix a file's name may
+/// hold a `\`; such a name is a path here, and no weave that runs on
+/// Windows could name one.
+#[must_use]
+pub fn is_path(line: &str) -> bool {
+    line.contains(['/', '\\'])
+}
+
+/// Whether `line` is a name a command may be looked up by: not empty, not
+/// a path ([`is_path`]), no white space in it, and not `.` or `..`.
 fn is_name(line: &str) -> bool {
     !line.is_empty()
         && line != "."
         && line != ".."
-        && !line.contains(|c: char| matches!(c, '/' | '\\') || c.is_whitespace())
+        && !is_path(line)
+        && !line.contains(char::is_whitespace)
 }
 
 impl FromIterator<(String, Leaf)> for Leaves {

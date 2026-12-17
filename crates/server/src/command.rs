@@ -62,6 +62,7 @@ use stol_engine::Line;
 use stol_engine::construct::{Command as EngineCommand, Verb};
 use stol_host::host::{self, End};
 use stol_host::serve::{self, Exit, STDERR_TAIL, command_not_started, command_out_of_time};
+use stol_host::threading;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
@@ -143,7 +144,8 @@ impl fmt::Display for Missing {
 /// A command that is a name, a line or a list's first item, and that the
 /// host names no command for, is the file `leaves/<name>` in `folder`:
 /// only that folder is looked in (decision 0017). A list whose first item
-/// is a path is that file. What is asked of the file depends on where the
+/// is a path, a `/` or a `\` in it on every system, is that file. What is
+/// asked of the file depends on where the
 /// command runs:
 ///
 /// - on this machine, with no image: a file that is not there, is not a
@@ -197,7 +199,9 @@ pub fn unfound(
 /// The file the command `name` is run as, when it is one: the file in the
 /// leaves folder for a name the host names no command for, or, for a
 /// list's first item that is a path, that path, when `list` says to look
-/// at one.
+/// at one. A path is what `stol-host` says is one ([`threading::is_path`]),
+/// a `/` or a `\` in it, on every system: this machine's system is not
+/// asked (decision 0054, finding 171).
 fn file_of(leaves: &Leaves, name: &str, list: bool, folder: &Path) -> Option<PathBuf> {
     let looked = Cell::new(None);
     // The folder is asked only for a name the host names no command for.
@@ -207,7 +211,7 @@ fn file_of(leaves: &Leaves, name: &str, list: bool, folder: &Path) -> Option<Pat
     });
     looked.take().or_else(|| {
         let hosts = leaves.of(name).is_some_and(|given| given.command.is_some());
-        (list && !hosts && name.contains(std::path::is_separator)).then(|| PathBuf::from(name))
+        (list && !hosts && threading::is_path(name)).then(|| PathBuf::from(name))
     })
 }
 
