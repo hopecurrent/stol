@@ -284,6 +284,134 @@ async fn decision_0054_point_2_asked_to_stop_the_program_ends_cleanly() -> TestR
     Ok(())
 }
 
+/// What names a system in Rust: an attribute or macro that asks for one,
+/// and the paths of what only one system has. The wasm `target_arch` of
+/// `stol-worker` is another matter (decision 0054, point 1).
+const NAMES_A_SYSTEM: [&str; 7] = [
+    "unix",
+    "windows",
+    "target_os",
+    "target_family",
+    "std::os::",
+    "nix::",
+    "process_wrap",
+];
+
+/// Each line of the Rust under `root`, a workspace, that names a system
+/// where no line may: outside `crates/server/src/system.rs` and
+/// `crates/server/src/system/`, test code aside (a crate's `tests/`, and a
+/// `tests.rs`). A line names one when it asks `cfg` for a system, or uses
+/// a path only one system has; a comment does not. Each is
+/// `<file>:<line>: <the line>`, the file from `root`, with `/`.
+fn named_outside_the_seam(root: &Path) -> std::io::Result<Vec<String>> {
+    let mut files = Vec::new();
+    let mut folders = vec![root.join("crates")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|ending| ending == "rs") {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    let mut named = Vec::new();
+    for file in files {
+        let from_root = file
+            .strip_prefix(root)
+            .unwrap_or(&file)
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        let seam = from_root == "crates/server/src/system.rs"
+            || from_root.starts_with("crates/server/src/system/");
+        let test = from_root.split('/').nth(2) == Some("tests") || from_root.ends_with("/tests.rs");
+        if seam || test {
+            continue;
+        }
+        for (number, line) in std::fs::read_to_string(&file)?.lines().enumerate() {
+            let code = line.trim_start();
+            let asks_cfg = code.contains("cfg(") || code.contains("cfg!(");
+            let names = NAMES_A_SYSTEM.iter().any(|name| {
+                code.contains(name) && (asks_cfg || name.ends_with("::") || *name == "process_wrap")
+            });
+            if names && !code.starts_with("//") {
+                named.push(format!("{from_root}:{}: {code}", number + 1));
+            }
+        }
+    }
+    Ok(named)
+}
+
+/// **Decision 0054, points 1 and 7.** No source of this workspace names a
+/// system outside `crates/server/src/system`: each line that does is said,
+/// with its file and its line.
+#[test]
+fn decision_0054_point_7_no_source_names_a_system_outside_the_seam() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+
+    let named = named_outside_the_seam(&root)?;
+
+    assert!(
+        named.is_empty(),
+        "a system is named outside `system`:\n{}",
+        named.join("\n")
+    );
+    Ok(())
+}
+
+/// **Decision 0054, point 7.** The check above finds what it looks for: in
+/// a workspace made here, a system named in a crate's source is said with
+/// its file and line, and one named in the seam, in a test, or in a
+/// comment is not.
+#[test]
+fn decision_0054_point_7_a_system_named_outside_the_seam_is_said() -> TestResult {
+    let scratch = Scratch::new("named")?;
+    let write = |file: &str, text: &str| -> std::io::Result<()> {
+        let path = scratch.at(file);
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        std::fs::write(path, text)
+    };
+    write("crates/server/src/system.rs", "#[cfg(unix)]\nmod unix;\n")?;
+    write(
+        "crates/server/src/system/windows.rs",
+        "use process_wrap::tokio::JobObject;\n",
+    )?;
+    write("crates/server/tests/kill.rs", "use nix::unistd::Pid;\n")?;
+    write(
+        "crates/server/src/main/tests.rs",
+        "#[cfg(windows)]\nfn f() {}\n",
+    )?;
+    write(
+        "crates/server/src/command.rs",
+        "// `std::os::unix` is not used here.\nfn f() {}\n#[cfg(not(unix))]\nfn g() {}\n",
+    )?;
+    write(
+        "crates/host/src/lib.rs",
+        "use std::os::unix::fs::PermissionsExt;\n",
+    )?;
+    write(
+        "crates/worker/src/lib.rs",
+        "#[cfg(target_arch = \"wasm32\")]\nmod object;\n",
+    )?;
+
+    let named = named_outside_the_seam(&scratch.0)?;
+
+    assert_eq!(
+        named,
+        [
+            "crates/host/src/lib.rs:1: use std::os::unix::fs::PermissionsExt;",
+            "crates/server/src/command.rs:3: #[cfg(not(unix))]",
+        ]
+    );
+    Ok(())
+}
+
 /// What only Unix means.
 #[cfg(unix)]
 mod unix {
