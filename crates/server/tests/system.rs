@@ -416,6 +416,79 @@ async fn stol_command_the_binary_refuses_a_folder_where_a_leaf_file_is_looked_fo
     Ok(())
 }
 
+/// The threading of the weave `weave` on a free port, with `image` when
+/// one is given, written in `folder`: its path.
+fn threading(folder: &Path, weave: &Path, image: Option<&str>) -> std::io::Result<PathBuf> {
+    let mut document = json!({ "weave": weave, "port": 0 });
+    if let Some(image) = image {
+        document["image"] = json!(image);
+    }
+    let path = folder.join("threading.json");
+    std::fs::write(&path, document.to_string())?;
+    Ok(path)
+}
+
+/// **`STOL-command`**; decision 0054, point 4; finding 166. A leaf file a
+/// line names is run by that line, as `sh -c <file>`, whatever the file's
+/// name, so `sh` must be found for it, even for a name Windows runs by
+/// itself. Started as a user starts it, with a `PATH` of its own that
+/// holds no `sh`, the built binary refuses a weave whose line names such a
+/// leaf, `check.cmd`, and says which and why. The same file named by a
+/// list is started as it is, and the weave starts; with this process's
+/// `PATH`, which holds `sh`, the line starts too.
+#[tokio::test]
+async fn decision_0054_point_4_a_leaf_a_line_names_needs_sh() -> TestResult {
+    let scratch = Scratch::new("line-leaf-no-sh")?;
+    std::fs::create_dir_all(scratch.at("leaves"))?;
+    let no_sh = scratch.at("empty");
+    std::fs::create_dir_all(&no_sh)?;
+    let leaf = scratch.at("leaves").join("check.cmd");
+    program::program(&leaf, "exit 0")?;
+
+    let weave = checker(&scratch.0, &json!("check.cmd"))?;
+    let lined = refusal_of(&weave, Some(no_sh.as_os_str())).await?;
+    let lined_with_sh = refusal_of(&weave, None).await?;
+    let weave = checker(&scratch.0, &json!(["check.cmd"]))?;
+    let listed = refusal_of(&weave, Some(no_sh.as_os_str())).await?;
+
+    let lined = lined.ok_or("the binary started a line's leaf with no sh")?;
+    let why = format!(
+        "state \"checking\": command \"check.cmd\": {}: it cannot be run: a command written \
+         as a line is run by `sh`, and no `sh` is found on the PATH",
+        leaf.display()
+    );
+    assert!(lined.contains(&why), "{lined}");
+    assert_eq!(lined_with_sh, None);
+    assert_eq!(listed, None);
+    Ok(())
+}
+
+/// A path written with `\`, as Windows writes one, to a file that is on no
+/// machine.
+const BACKSLASHED: &str = r"C:\stol-system-test-nowhere\check";
+
+/// **`STOL-command`**; decision 0029, points 1 and 2, and decision 0055;
+/// finding 167. A list's first item that holds `\` is a path, not a name,
+/// on every system, so it is never looked up in the leaves folder: with
+/// an image it names a file in the image, which is not looked for on this
+/// machine, and the built binary, started as a user starts it, starts.
+#[tokio::test]
+async fn decision_0055_with_an_image_a_path_written_with_backslashes_is_not_looked_for()
+-> TestResult {
+    let scratch = Scratch::new("backslash-image")?;
+    std::fs::create_dir_all(scratch.at("leaves"))?;
+    let commands = [checking(Line::List(vec![BACKSLASHED.to_string()]))];
+    let weave = checker(&scratch.0, &json!([BACKSLASHED, "an argument"]))?;
+    let inside = threading(&scratch.0, &weave, Some("stol-test:local"))?;
+
+    let asked = unfound(&Leaves::none(), &commands, &scratch.0, true);
+    let started = refusal(&[OsStr::new("--host"), inside.as_os_str()], None).await?;
+
+    assert_eq!(asked, []);
+    assert_eq!(started, None);
+    Ok(())
+}
+
 /// The dashboard's patience with a stol (`crates/server/src/dash.rs`,
 /// `PATIENCE`).
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -1040,7 +1113,7 @@ mod unix {
 
     use super::{
         Leaves, Line, PATIENCE, Scratch, TestResult, asked_of_a_closed_port, checker, checking,
-        killed, refusal_of, unfound,
+        killed, refusal_of, threading, unfound,
     };
 
     /// **`STOL-exit`**; decision 0054, point 2. On Unix a line killed by a
@@ -1099,22 +1172,6 @@ mod unix {
         );
         assert!(said.contains(&why), "{said}");
         Ok(())
-    }
-
-    /// The threading of the weave `weave` on a free port, with `image`
-    /// when one is given, written in `folder`: its path.
-    fn threading(
-        folder: &std::path::Path,
-        weave: &std::path::Path,
-        image: Option<&str>,
-    ) -> std::io::Result<std::path::PathBuf> {
-        let mut document = json!({ "weave": weave, "port": 0 });
-        if let Some(image) = image {
-            document["image"] = json!(image);
-        }
-        let path = folder.join("threading.json");
-        std::fs::write(&path, document.to_string())?;
-        Ok(path)
     }
 
     /// What `stol check --host <threading>` says: `Ok` when it finds no
@@ -1191,6 +1248,26 @@ mod unix {
         Ok(())
     }
 
+    /// **`STOL-command`**; finding 167. On Unix a file's name may hold
+    /// `\`, yet a line that holds one is not a name, as on every system:
+    /// `a\b`, beside a file `leaves/a\b` with no execute bit, is a command
+    /// line, not looked up in the leaves folder, so that file refuses
+    /// nothing. Looked up, it would be refused as not executable.
+    #[test]
+    fn stol_command_a_line_holding_a_backslash_is_not_looked_up_as_a_name() -> TestResult {
+        let scratch = Scratch::new("backslash-name")?;
+        std::fs::create_dir_all(scratch.at("leaves"))?;
+        let leaf = scratch.at("leaves").join(r"a\b");
+        std::fs::write(&leaf, "exit 0\n")?;
+        std::fs::set_permissions(&leaf, std::fs::Permissions::from_mode(0o644))?;
+        let commands = [checking(Line::String(r"a\b".to_string()))];
+
+        let here = unfound(&Leaves::none(), &commands, &scratch.0, false);
+
+        assert_eq!(here, []);
+        Ok(())
+    }
+
     /// **`STOL-host`**; decision 0054, point 2. On Unix the binary serves
     /// until it is told to stop, and a request to terminate is that: the
     /// future `main` waits on resolves when one arrives. The request is
@@ -1233,9 +1310,42 @@ mod windows {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
     use super::{
-        Leaves, Line, PATIENCE, Scratch, TestResult, asked_of_a_closed_port, checker, checking,
-        killed, refusal_of, unfound,
+        BACKSLASHED, Leaves, Line, PATIENCE, Scratch, TestResult, asked_of_a_closed_port, checker,
+        checking, killed, refusal_of, unfound,
     };
+
+    /// **`STOL-command`**; finding 167. On Windows `\` divides a path's
+    /// folders: without an image a list whose first item is a path written
+    /// with `\` is that file on this machine, never `leaves/<it>`, and the
+    /// built binary, started as a user starts it, refuses it when it is not
+    /// there, naming it.
+    #[tokio::test]
+    async fn stol_command_a_path_written_with_backslashes_is_looked_for_here() -> TestResult {
+        let scratch = Scratch::new("backslash-here")?;
+        std::fs::create_dir_all(scratch.at("leaves"))?;
+        let commands = [checking(Line::List(vec![BACKSLASHED.to_string()]))];
+        let weave = checker(&scratch.0, &json!([BACKSLASHED]))?;
+
+        let here = unfound(&Leaves::none(), &commands, &scratch.0, false);
+        let said = refusal_of(&weave, None)
+            .await?
+            .ok_or("the binary started")?;
+
+        let found: Vec<_> = here
+            .iter()
+            .map(|missing| (missing.path.clone(), missing.why))
+            .collect();
+        assert_eq!(
+            found,
+            [(
+                std::path::PathBuf::from(BACKSLASHED),
+                "there is no such file"
+            )]
+        );
+        let why = format!("command {BACKSLASHED:?}: {BACKSLASHED}: there is no such file");
+        assert!(said.contains(&why), "{said}");
+        Ok(())
+    }
 
     /// **`STOL-exit`**; decision 0054, point 2. Windows has no signals:
     /// Git's `sh`, ended by `kill -9`, ends with an exit code, the signal's
