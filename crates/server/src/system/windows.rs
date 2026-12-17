@@ -1,7 +1,9 @@
 //! The seam of decision 0054 on Windows: a command is started in a job
 //! object of its own, with no console shared with this program; a file is
 //! run by itself when its name ends as Windows runs, and by `sh` when it
-//! does not; every argument reaches the program as it is written; and this
+//! does not; every argument reaches the program as it is written, quoted
+//! for `sh` when `sh` is what is started ([`is_shell`]) and by Rust's own
+//! rules when anything else is; and this
 //! program stops at Ctrl-C, Ctrl-Break, or the console closing, the user
 //! logging off or the system shutting down.
 //!
@@ -12,6 +14,7 @@
 //! as on Unix, and only a [`Tree`] dropped before then ends it.
 
 use std::any::Any;
+use std::ffi::OsStr;
 use std::fs::Metadata;
 use std::io;
 use std::path::Path;
@@ -26,9 +29,12 @@ use tokio::signal::windows;
 
 use super::{SHELL, not_started, runs_shell};
 
-/// What a command that runs a line says when no `sh` is found.
-pub(super) const NO_SHELL: &str = "no `sh` is found on the PATH, and a line is run by `sh`: \
-     Git for Windows has one in its `usr\\bin` folder";
+/// What a command that is run by `sh` says when no `sh` is found: a line,
+/// a list that names `sh`, and a file whose name does not end as Windows
+/// runs are each run by it.
+pub(super) const NO_SHELL: &str = "no `sh` is found on the PATH: a line, a list that names `sh`, \
+     and a file whose name does not end as Windows runs one (`.exe`, `.com`, `.cmd`, `.bat`) \
+     are each run by `sh`; Git for Windows has one in its `usr\\bin` folder";
 
 /// `CREATE_NO_WINDOW`: the command is given a console of its own, with no
 /// window, so Ctrl-C and Ctrl-Break typed in this program's console do not
@@ -38,10 +44,6 @@ const NO_SHARED_CONSOLE: u32 = 0x0800_0000;
 /// The endings of a file's name that Windows runs as it is; any other file
 /// is run by `sh` (decision 0054, point 5).
 const RUN_AS_THEY_ARE: [&str; 4] = ["exe", "com", "cmd", "bat"];
-
-/// The endings of a batch file's name, which Windows runs with `cmd.exe`:
-/// Rust's own quoting for `cmd.exe` passes its arguments.
-const BATCH: [&str; 2] = ["cmd", "bat"];
 
 /// Start `command` so that everything it starts ends with it: it is the
 /// first process of a job object of its own, which its [`Tree`] ends, and
@@ -150,69 +152,87 @@ fn on_path(program: &str) -> bool {
 /// Why the file at `path` cannot be run, when it cannot: a file whose name
 /// does not end as Windows runs is run by `sh`, which must be found.
 pub(super) fn why_file_not_run(path: &Path, _found: &Metadata) -> Option<&'static str> {
-    (!ends_as(path, &RUN_AS_THEY_ARE) && !on_path(SHELL))
-        .then_some("it cannot be run: it is run by `sh`, and no `sh` is found on the PATH")
+    (!ends_as(path, &RUN_AS_THEY_ARE) && !on_path(SHELL)).then_some(
+        "it cannot be run: Windows does not run a file with this ending, so it is run by `sh`, \
+         and no `sh` is found on the PATH",
+    )
 }
 
-/// `argument` quoted as a program built with Microsoft's C runtime reads
-/// its command line, and as Git's `sh` reads it too: always in double
-/// quotes, a double quote and the backslashes before one escaped. Rust
-/// quotes only an argument with a space, a tab or nothing in it, and `sh`
-/// then reads quotes, `*` and `?` in an unquoted one as its own.
-fn quoted(argument: &str) -> String {
+/// Whether `program` names the shell, the one place this file decides
+/// it: a name with no folder that is `sh` or `sh.exe`, in any case, as
+/// Windows finds `sh` on the `PATH`. The seam names it so to run a line,
+/// and so may a list's first item, as `stol-host` writes the list of a leaf
+/// with a command (`sh -c "<command> \"$@\""`). A path to a shell is a
+/// program like any other.
+pub(super) fn is_shell(program: &OsStr) -> bool {
+    let Some(program) = program.to_str() else {
+        return false;
+    };
+    !program.contains(std::path::is_separator)
+        && [SHELL, "sh.exe"]
+            .iter()
+            .any(|name| program.eq_ignore_ascii_case(name))
+}
+
+/// `argument` quoted as `sh` reads its Windows command line. Git's `sh`
+/// runs on the MSYS runtime, which reads `\\` as one `\` wherever it
+/// stands, where Microsoft's C runtime does so only before a `"`. So the
+/// argument is put in double quotes, every `\` written `\\` and every `"`
+/// written `\"`. Unquoted, `sh` would read quotes, `*` and `?` in it as
+/// its own.
+fn for_shell(argument: &str) -> String {
     let mut quoted = String::with_capacity(argument.len() + 2);
     quoted.push('"');
-    let mut backslashes = 0;
     for character in argument.chars() {
-        if character == '\\' {
-            backslashes += 1;
-            continue;
+        if matches!(character, '\\' | '"') {
+            quoted.push('\\');
         }
-        let escaped = if character == '"' {
-            2 * backslashes + 1
-        } else {
-            backslashes
-        };
-        quoted.extend(std::iter::repeat_n('\\', escaped));
         quoted.push(character);
-        backslashes = 0;
     }
-    quoted.extend(std::iter::repeat_n('\\', 2 * backslashes));
     quoted.push('"');
     quoted
 }
 
-/// `program` started with `arguments`, each one [`quoted`].
-fn with_quoted(program: &str, arguments: &[&str]) -> Command {
+/// The shell started with `arguments`, each one [quoted for it](for_shell).
+fn shell(program: &str, arguments: &[&str]) -> Command {
     let mut command = Command::new(program);
     for argument in arguments {
-        command.raw_arg(quoted(argument));
+        command.raw_arg(for_shell(argument));
     }
     command
 }
 
 /// The command that starts `program` with `arguments`, each one reaching
-/// it as it is written: a file whose name ends as a batch file's, by
-/// `cmd.exe`, as Rust quotes for it; one that ends as another Windows runs,
-/// or a program found on the `PATH`, as it is; any other file by `sh`, as
-/// `sh <file> <arguments>`.
+/// it as it is written:
+///
+/// - the shell ([`is_shell`]), each argument quoted as it reads them;
+/// - a file whose name ends as a batch file's, by `cmd.exe`, as Rust
+///   quotes for it;
+/// - any other file whose name does not end as Windows runs, by `sh`, as
+///   `sh <file> <arguments>`, quoted for the shell;
+/// - anything else, a file Windows runs or a program found on the `PATH`,
+///   as it is, its arguments quoted by Rust as Microsoft's C runtime reads
+///   them. They are not quoted when they need not be, since a program that
+///   reads its command line by other rules, as `cmd.exe` does, would read
+///   the quotes.
 pub(crate) fn program(program: &str, arguments: &[String]) -> Command {
     let path = Path::new(program);
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    if ends_as(path, &BATCH) {
+    if is_shell(OsStr::new(program)) {
+        shell(program, &arguments)
+    } else if path.is_file() && !ends_as(path, &RUN_AS_THEY_ARE) {
+        shell(SHELL, &[&[program], arguments.as_slice()].concat())
+    } else {
+        // A batch file too: Rust quotes its arguments for `cmd.exe`.
         let mut command = Command::new(program);
         command.args(arguments);
         command
-    } else if path.is_file() && !ends_as(path, &RUN_AS_THEY_ARE) {
-        with_quoted(SHELL, &[&[program], arguments.as_slice()].concat())
-    } else {
-        with_quoted(program, &arguments)
     }
 }
 
 /// The command that runs `line`: `sh -c <line>`.
 pub(crate) fn line(line: &str) -> Command {
-    with_quoted(SHELL, &["-c", line])
+    shell(SHELL, &["-c", line])
 }
 
 /// Resolves when one of `listen`'s events arrives; never, when it cannot
