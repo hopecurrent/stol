@@ -43,11 +43,13 @@ name = "stol"
 path = "src/main.rs"
 
 # The stand-in a test puts on a PATH in place of a program stol finds by
-# its name, as `docker` (crates/host/tests/support/program.rs, `on_path`).
-# Test code: never released, as a release, the host image and the README
-# each build `--bin stol` alone.
+# its name, as `docker` (crates/server/tests/support/program.rs, `on_path`).
+# Test code, beside the tests that use it: never released, as a release,
+# the host image and the README each build `--bin stol` alone. Cargo gives a
+# test the path of a binary target of its own package only, so it is one;
+# `cargo install` of this package would install it too (finding 168).
 [[bin]]
 name = "stand-in"
-path = "../host/tests/support/stand-in.rs"
+path = "tests/support/stand-in.rs"
 test = false
 doc = false

@@ -6,7 +6,7 @@
 //! serving a stol that exists only as a weave file; it is talked to
 //! over HTTP and stopped as a process is stopped, by a request to terminate.
 
-#[path = "../../host/tests/support/program.rs"]
+#[path = "support/program.rs"]
 mod program;
 
 use std::error::Error;
@@ -399,4 +399,54 @@ async fn stol_stop_with_stdin_ends_with_the_program_that_started_it() -> TestRes
         program::end(id);
     }
     Err(format!("outlived the program that started it (stol, command): {left:?}").into())
+}
+
+/// **`STOL-writer`.** A second stol started over the file another keeps its
+/// records in does not start, and says why in words, naming the file; the
+/// first serves on. Once the first has ended, killed with no chance to
+/// tidy up, a stol starts over the file: the first's journal still opens.
+#[tokio::test]
+async fn stol_writer_a_second_stol_over_one_file_does_not_start() -> TestResult {
+    let data = Scratch::new("shared-data");
+    let weave = Scratch::holding(
+        "shared-weave.json",
+        r#"{ "weavecode": 0.1, "start": "new", "state": { "new": { "move": [{ "go": "done" }] }, "done": {} } }"#,
+    )?;
+    let args = [
+        weave.0.as_os_str(),
+        "--port".as_ref(),
+        "0".as_ref(),
+        "--data".as_ref(),
+        data.0.as_os_str(),
+    ];
+    let (mut first, base) = listening(&args).await?;
+
+    let second = Command::new(env!("CARGO_BIN_EXE_stol"))
+        .args(args)
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let second = tokio::time::timeout(Duration::from_secs(20), second)
+        .await
+        .map_err(|_| "the second stol started over the first's file")??;
+    let stderr = String::from_utf8_lossy(&second.stderr);
+    assert!(!second.status.success(), "{stderr}");
+    let why = format!(
+        "stol: another stol is running with its records in {}",
+        data.0.display()
+    );
+    assert!(stderr.contains(&why), "{stderr}");
+
+    let posted = reqwest::Client::new()
+        .post(format!("{base}{RECORDS_PATH}"))
+        .json(&json!({}))
+        .send()
+        .await?;
+    assert_eq!(posted.status().as_u16(), 201);
+    first.kill().await?;
+    let (mut third, base) = listening(&args).await?;
+    let held = reqwest::get(format!("{base}{RECORDS_PATH}")).await?;
+    assert_eq!(held.status().as_u16(), 200);
+    third.kill().await?;
+    Ok(())
 }

@@ -8,7 +8,7 @@
 //! A weave alone is enough to start a stol: a posted record is placed
 //! at its start.
 
-#[path = "../../host/tests/support/program.rs"]
+#[path = "support/program.rs"]
 mod program;
 
 use std::error::Error;
@@ -235,7 +235,8 @@ async fn stol_command_a_missing_command_refuses_the_start() -> TestResult {
 /// to something that cannot be run, here a folder where a file is looked
 /// for, refuses the start, and the error says which and why. Which files
 /// a system runs is its own (decision 0054, point 5): a file with no
-/// execute bit is in `tests/system.rs`.
+/// execute bit on Unix, and one Windows runs by `sh` when no `sh` is found,
+/// each refusing the built binary's start, are in `tests/system.rs`.
 #[tokio::test]
 async fn stol_command_a_file_that_cannot_be_run_refuses_the_start() -> TestResult {
     let folder = Folder::new("a-folder")?;

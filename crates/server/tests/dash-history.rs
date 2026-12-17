@@ -5,7 +5,7 @@
 //! process, beside stols started here and a stand-in for ClickHouse; no
 //! spec id names the dashboard yet, so each test names the decision.
 
-#[path = "../../host/tests/support/program.rs"]
+#[path = "support/program.rs"]
 mod program;
 
 use std::error::Error;

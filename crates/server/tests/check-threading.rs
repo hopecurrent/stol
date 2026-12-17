@@ -8,7 +8,7 @@
 //! has a key it does not know, or names no weave is a fault of the
 //! threading, said in its own file.
 
-#[path = "../../host/tests/support/program.rs"]
+#[path = "support/program.rs"]
 mod program;
 mod support;
 

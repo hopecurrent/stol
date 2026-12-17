@@ -6,7 +6,7 @@
 //! The spec has no requirement id for events yet: each test cites decision
 //! 0025, points 1 and 2, and its "Read without asking".
 
-#[path = "../../host/tests/support/program.rs"]
+#[path = "support/program.rs"]
 mod program;
 
 use std::collections::HashSet;
