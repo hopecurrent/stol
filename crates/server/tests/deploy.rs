@@ -13,8 +13,10 @@
 //! account, no network and no Docker. `jq` and the SHA-256 tool are the
 //! machine's own.
 
+#[path = "../../host/tests/support/program.rs"]
+mod program;
+
 use std::error::Error;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -66,14 +68,17 @@ impl Place {
         std::fs::create_dir_all(&bin)?;
         for (name, answer) in FAKES {
             let script = format!(
-                "#!/bin/sh\n{{ printf '%s\\037' {name} \"$@\"; printf '\\036'; }} >> \"$FAKE_LOG\"\n{answer}\n"
+                "{{ printf '%s\\037' {name} \"$@\"; printf '\\036'; }} >> \"$FAKE_LOG\"\n{answer}"
             );
-            let path = bin.join(name);
-            std::fs::write(&path, script)?;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+            program::program(bin.join(name), &script)?;
         }
+        // The machine's own `jq`, on the script's `PATH` beside the
+        // stand-ins: a program that runs it with what it is handed.
         let jq = which("jq").ok_or("jq is not on this machine: scripts/setup installs it")?;
-        std::os::unix::fs::symlink(jq, bin.join("jq"))?;
+        program::program(
+            bin.join("jq"),
+            &format!("exec {} \"$@\"", program::word(jq)),
+        )?;
         Ok(Self(root))
     }
 

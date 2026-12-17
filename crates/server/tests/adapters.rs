@@ -2,10 +2,13 @@
 //! event (decision 0025, point 2). No requirement id names them yet: each
 //! test cites the decision.
 
+#[path = "../../host/tests/support/program.rs"]
+mod program;
+
 use std::error::Error;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 use serde_json::Value;
 
@@ -66,9 +69,9 @@ impl Drop for Scratch {
 }
 
 /// `adapters/append-to-file`, run in `dir` with `env` set and `event` on
-/// its stdin, as a host runs an adapter that is a command.
+/// its stdin, started as a program file is.
 fn append(dir: &Path, env: &[(&str, &Path)], event: &str) -> std::io::Result<Output> {
-    let mut child = Command::new(adapters().join("append-to-file"))
+    let mut child = program::started(adapters().join("append-to-file"))
         .current_dir(dir)
         .env_remove("STOL_EVENTS_FILE")
         .envs(env.iter().copied())

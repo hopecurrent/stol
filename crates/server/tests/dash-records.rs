@@ -5,18 +5,19 @@
 //! started here; no spec id names the dashboard yet, so each test names
 //! the decision.
 
+#[path = "../../host/tests/support/program.rs"]
+mod program;
+
 use std::error::Error;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use nix::sys::signal::{Signal, kill};
-use nix::unistd::Pid;
 use serde_json::{Value, json};
 use stol_server::stol::RunningStol;
 use stol_server::threading::{self, Threading};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 
 type Failure = Box<dyn Error + Send + Sync>;
 type TestResult = Result<(), Failure>;
@@ -100,7 +101,7 @@ impl Dash {
     /// `stol dash` started with `threadings`, the token's variable set
     /// when `token` is.
     async fn start(threadings: &[&PathBuf], token: bool) -> Result<Self, Failure> {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_stol"));
+        let mut command = program::stoppable(env!("CARGO_BIN_EXE_stol"));
         command
             .arg("dash")
             .args(threadings)
@@ -133,8 +134,7 @@ impl Dash {
     }
 
     async fn stop(mut self) -> TestResult {
-        let id = self.process.id().ok_or("dash has no ID")?;
-        kill(Pid::from_raw(i32::try_from(id)?), Signal::SIGTERM)?;
+        program::ask_to_stop(&self.process).await?;
         let status = self.process.wait().await?;
         assert!(status.success(), "{status}");
         Ok(())
@@ -308,11 +308,14 @@ async fn a_record_opens_its_log() -> TestResult {
     assert_eq!(status, 404);
     assert_eq!(said["error"], "dash watches no stol 2");
     let (status, said) = dash.get(&format!("/stols/1/records/{bad}")).await?;
+    // Why is what the request met: a port that refuses at once on Unix,
+    // and on Windows, which tries a refused port again, the dashboard's
+    // patience running out first.
     assert_eq!(status, 502);
     assert!(
         said["error"]
             .as_str()
-            .is_some_and(|error| error.contains("refused")),
+            .is_some_and(|error| error.starts_with("error sending request for url")),
         "{said}"
     );
     dash.stop().await?;

@@ -9,11 +9,12 @@
 //! placed there and tells `step` how command N ended. The stol's parts are
 //! built by hand, so that each test says only its command.
 
+#[path = "../../host/tests/support/program.rs"]
+mod program;
 mod support;
 
 use std::convert::Infallible;
 use std::error::Error;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -137,9 +138,7 @@ impl Scratch {
 
     /// The file `leaves/<name>`, a script that runs `body`.
     fn leaf(&self, name: &str, body: &str) -> TestResult {
-        let path = self.at("leaves").join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n"))?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        program::program(self.at("leaves").join(name), body)?;
         Ok(())
     }
 }
@@ -618,15 +617,17 @@ async fn stol_exit_a_list_ends_with_its_status() {
     );
 }
 
-/// **`STOL-exit`.** A line killed by a signal has a status and no code: it
-/// failed.
+/// **`STOL-exit`.** A line killed outright, as by a signal, crashed: it
+/// was waited for and has a status, which is not success, and it failed.
+/// How a system says that status, a signal on Unix and an exit code on
+/// Windows, is the system's.
 #[tokio::test]
 async fn stol_exit_a_line_killed_by_a_signal_failed() {
     let ran = run_line("kill -9 $$", AMPLE, Vec::new()).await;
     assert!(
+        ran.exit.as_ref().is_ok_and(|status| !status.success()),
+        "{:?}",
         ran.exit
-            .as_ref()
-            .is_ok_and(|status| status.code().is_none())
     );
     assert_eq!(ran.exited(), Exited::Failed);
 }

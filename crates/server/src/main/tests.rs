@@ -325,33 +325,6 @@ fn run_flag_gives_the_host_the_command_for_its_effect() {
     assert!(run(with_command, |_| async {}).is_ok());
 }
 
-/// **`STOL-host`.** The binary serves until it is told to stop, and a
-/// request to terminate is that: the future `main` waits on resolves
-/// when one arrives. The request is sent to this process, which hears
-/// it and carries on.
-#[tokio::test]
-async fn main_is_told_to_stop_by_a_request_to_terminate() -> Result<(), Failure> {
-    use nix::sys::signal::{Signal, kill};
-    use nix::unistd::Pid;
-    use tokio::signal::unix::{SignalKind, signal};
-
-    // Listening before anything is sent: a request to terminate that
-    // nothing listens for ends the process.
-    let _listening = signal(SignalKind::terminate())?;
-    let stopping = tokio::spawn(told_to_stop());
-
-    for _ in 0..1_000 {
-        if stopping.is_finished() {
-            break;
-        }
-        kill(Pid::this(), Signal::SIGTERM)?;
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
-
-    assert!(stopping.is_finished());
-    Ok(())
-}
-
 /// Post a work item under each of `ids` to the stol at `url`.
 async fn post_work_items(url: String, ids: [&str; 3]) -> Result<(), Failure> {
     let client = reqwest::Client::new();

@@ -6,6 +6,9 @@
 //! The spec has no requirement id for events yet: each test cites decision
 //! 0025, points 1 and 2, and its "Read without asking".
 
+#[path = "../../host/tests/support/program.rs"]
+mod program;
+
 use std::collections::HashSet;
 use std::error::Error;
 use std::path::PathBuf;
@@ -22,7 +25,6 @@ use stol_host::threading::Threading;
 use stol_server::http::RECORDS_PATH;
 use stol_server::threading;
 use tokio::net::TcpListener;
-use tokio::process::Command;
 
 type Failure = Box<dyn Error + Send + Sync>;
 type TestResult = Result<(), Failure>;
@@ -114,6 +116,39 @@ async fn listener() -> Result<(String, Heard), Failure> {
     let address = listener.local_addr()?;
     tokio::spawn(async move { axum::serve(listener, app).await });
     Ok((format!("http://{address}/events?from=stol"), heard))
+}
+
+/// What `process` writes on its stderr, as it writes it, and the whole of
+/// it once it is closed.
+fn stderr_of(
+    process: &mut tokio::process::Child,
+) -> Result<(Arc<Mutex<String>>, tokio::task::JoinHandle<String>), Failure> {
+    use tokio::io::AsyncReadExt;
+    let mut stderr = process.stderr.take().ok_or("the process has no stderr")?;
+    let said = Arc::new(Mutex::new(String::new()));
+    let reading = {
+        let said = Arc::clone(&said);
+        tokio::spawn(async move {
+            let mut chunk = [0_u8; 4096];
+            while let Ok(read @ 1..) = stderr.read(&mut chunk).await {
+                let text = String::from_utf8_lossy(chunk.get(..read).unwrap_or_default());
+                said.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push_str(&text);
+            }
+            said.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        })
+    };
+    Ok((said, reading))
+}
+
+/// How many lines of `said` say an adapter failed.
+fn failed(said: &Mutex<String>) -> usize {
+    said.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .lines()
+        .filter(|line| line.starts_with("stol: adapter "))
+        .count()
 }
 
 /// The lines of `file`, each read as JSON; none when it is not there yet.
@@ -386,7 +421,7 @@ async fn events_an_adapter_that_fails_is_one_line_on_stderr() -> TestResult {
         ]
     });
     let threading = scratch.write("host.json", &threading.to_string())?;
-    let mut process = Command::new(env!("CARGO_BIN_EXE_stol"))
+    let mut process = program::stoppable(env!("CARGO_BIN_EXE_stol"))
         .arg("--host")
         .arg(&threading)
         .stdout(Stdio::piped())
@@ -394,22 +429,18 @@ async fn events_an_adapter_that_fails_is_one_line_on_stderr() -> TestResult {
         .kill_on_drop(true)
         .spawn()?;
     let base = listening(&mut process).await?;
+    let (said, reading) = stderr_of(&mut process)?;
     let client = reqwest::Client::new();
     for sent in ["p-1", "p-2"] {
         let request = client.post(format!("{base}{RECORDS_PATH}"));
         let response = change(request, sent, "ok").send().await?;
         assert_eq!(response.status().as_u16(), 201);
     }
-    // The adapter's two sends have had time to fail.
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let id = process.id().ok_or("no process ID")?;
-    nix::sys::signal::kill(
-        nix::unistd::Pid::from_raw(i32::try_from(id)?),
-        nix::sys::signal::Signal::SIGTERM,
-    )?;
-    let output =
-        tokio::time::timeout(Duration::from_secs(20), process.wait_with_output()).await??;
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    // Each of the adapters' four sends has failed.
+    until(4, || Ok(failed(&said))).await?;
+    program::ask_to_stop(&process).await?;
+    tokio::time::timeout(Duration::from_secs(20), process.wait()).await??;
+    let stderr = reading.await?;
     let failures: Vec<&str> = stderr
         .lines()
         .filter(|line| line.starts_with("stol: adapter "))
@@ -418,7 +449,12 @@ async fn events_an_adapter_that_fails_is_one_line_on_stderr() -> TestResult {
         "stol: adapter {}: an event was not sent: the address answered 500 Internal Server Error: no table",
         refusing.trim_end_matches('/')
     );
-    let exited = "stol: adapter echo nope >&2; exit 3: an event was not sent: exit status: 3: nope";
+    // How a status of 3 is said is the system's own words for it.
+    let three = std::process::Command::new("sh")
+        .args(["-c", "exit 3"])
+        .status()?;
+    let exited =
+        format!("stol: adapter echo nope >&2; exit 3: an event was not sent: {three}: nope");
     assert_eq!(failures.len(), 4, "{stderr}");
     assert_eq!(
         failures.iter().filter(|line| **line == refused).count(),
@@ -426,7 +462,10 @@ async fn events_an_adapter_that_fails_is_one_line_on_stderr() -> TestResult {
         "{stderr}"
     );
     assert_eq!(
-        failures.iter().filter(|line| **line == exited).count(),
+        failures
+            .iter()
+            .filter(|line| **line == exited.as_str())
+            .count(),
         2,
         "{stderr}"
     );
@@ -487,7 +526,7 @@ async fn decision_0031_point_2_an_adapters_address_is_read_from_a_variable() -> 
     });
     let threading = scratch.write("host.json", &threading.to_string())?;
     let down = "http://127.0.0.1:9/nowhere?key=down";
-    let mut process = Command::new(env!("CARGO_BIN_EXE_stol"))
+    let mut process = program::stoppable(env!("CARGO_BIN_EXE_stol"))
         .arg("--host")
         .arg(&threading)
         .env("STOL_TEST_EVENTS_URL", &url)
@@ -498,6 +537,7 @@ async fn decision_0031_point_2_an_adapters_address_is_read_from_a_variable() -> 
         .kill_on_drop(true)
         .spawn()?;
     let base = listening(&mut process).await?;
+    let (said, reading) = stderr_of(&mut process)?;
     let client = reqwest::Client::new();
     let request = client.post(format!("{base}{RECORDS_PATH}"));
     let response = change(request, "v-1", "ok").send().await?;
@@ -511,16 +551,12 @@ async fn decision_0031_point_2_an_adapters_address_is_read_from_a_variable() -> 
         let event: Value = serde_json::from_str(body)?;
         assert_eq!(event["type"], "stol.record.posted");
     }
-    // The other sends have had time to fail.
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let id = process.id().ok_or("no process ID")?;
-    nix::sys::signal::kill(
-        nix::unistd::Pid::from_raw(i32::try_from(id)?),
-        nix::sys::signal::Signal::SIGTERM,
-    )?;
+    // Each of the other three sends has failed.
+    until(3, || Ok(failed(&said))).await?;
+    program::ask_to_stop(&process).await?;
     let output =
         tokio::time::timeout(Duration::from_secs(20), process.wait_with_output()).await??;
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = reading.await?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let failures: Vec<&str> = stderr
         .lines()

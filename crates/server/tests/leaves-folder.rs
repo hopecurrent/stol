@@ -8,8 +8,10 @@
 //! A weave alone is enough to start a stol: a posted record is placed
 //! at its start.
 
+#[path = "../../host/tests/support/program.rs"]
+mod program;
+
 use std::error::Error;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -62,8 +64,8 @@ impl Folder {
     /// Write the command `leaves/<name>` here, a shell script that can be
     /// run.
     fn leaf(&self, name: &str, script: &str) -> std::io::Result<PathBuf> {
-        let path = self.holding(&format!("leaves/{name}"), &format!("#!/bin/sh\n{script}\n"))?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        let path = self.0.join("leaves").join(name);
+        program::program(&path, script)?;
         Ok(path)
     }
 }
@@ -230,19 +232,16 @@ async fn stol_command_a_missing_command_refuses_the_start() -> TestResult {
 }
 
 /// **`STOL-command`** (decision 0025, item 23.8). A command that resolves
-/// to a file that cannot be run, one that is not executable or is not a
-/// file, refuses the start, and the error says which.
+/// to something that cannot be run, here a folder where a file is looked
+/// for, refuses the start, and the error says which and why. Which files
+/// a system runs is its own (decision 0054, point 5): a file with no
+/// execute bit is in `tests/system.rs`.
 #[tokio::test]
 async fn stol_command_a_file_that_cannot_be_run_refuses_the_start() -> TestResult {
-    let folder = Folder::new("unrunnable")?;
-    folder.holding("leaves/check", "#!/bin/sh\nexit 0\n")?;
-    let error = refusal(&folder, None, &checker()).await;
-    assert!(error.contains("command \"check\""), "{error}");
-    assert!(error.contains("it is not executable"), "{error}");
-
     let folder = Folder::new("a-folder")?;
     std::fs::create_dir_all(folder.0.join("leaves").join("check"))?;
     let error = refusal(&folder, None, &checker()).await;
+    assert!(error.contains("command \"check\""), "{error}");
     assert!(error.contains("it is not a file"), "{error}");
     Ok(())
 }

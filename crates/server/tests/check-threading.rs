@@ -8,8 +8,11 @@
 //! has a key it does not know, or names no weave is a fault of the
 //! threading, said in its own file.
 
+#[path = "../../host/tests/support/program.rs"]
+mod program;
+mod support;
+
 use std::error::Error;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -65,8 +68,8 @@ impl Folder {
 
     /// Write a script at `file` that can be run.
     fn script(&self, file: &str) -> std::io::Result<()> {
-        let path = self.write(file, "#!/bin/sh\ncat\n")?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+        let path = self.write(file, "")?;
+        program::program(path, "cat")
     }
 
     /// `stol <args>`, run in this folder.
@@ -88,8 +91,9 @@ impl Drop for Folder {
     }
 }
 
+/// What stol printed, each path in it written with `/`.
 fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
+    support::slashed(bytes)
 }
 
 /// Decision 0026, point 2, item 24.3; `STOL-command`: each command the host
@@ -140,13 +144,15 @@ fn check_0026_finds_the_weave_beside_the_threading_from_another_folder() -> Test
 
 /// Decision 0026, point 2, item 24.3; `STOL-command`: a command found and
 /// able to run is not said, nor is a line the threading gives, which the
-/// host runs with `sh -c`. A file that is not executable, or a folder
-/// where a file is looked for, is said with why.
+/// host runs with `sh -c`. A folder where a file is looked for, by a name
+/// or by a list's path, is said with why. Which files a system runs is its
+/// own (decision 0054, point 5): a file with no execute bit is in
+/// `tests/system.rs`.
 #[test]
 fn check_0026_says_why_a_command_found_cannot_run() -> TestResult {
     let folder = Folder::new("found")?;
     folder.write("weaves/weave.json", WEAVE)?;
-    folder.write("weaves/leaves/work", "#!/bin/sh\ncat\n")?;
+    std::fs::create_dir_all(folder.path().join("weaves/leaves/work"))?;
     std::fs::create_dir_all(folder.path().join("bin/ask"))?;
     folder.write(
         "threading.json",
@@ -158,10 +164,11 @@ fn check_0026_says_why_a_command_found_cannot_run() -> TestResult {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         text(&output.stdout),
-        "weaves/weave.json:6:7: state \"queued\": command \"work\": weaves/leaves/work: it cannot be run: it is not executable\n\
+        "weaves/weave.json:6:7: state \"queued\": command \"work\": weaves/leaves/work: it is not a file\n\
          weaves/weave.json:14:7: state \"asking\": command \"./bin/ask\": ./bin/ask: it is not a file\n"
     );
 
+    std::fs::remove_dir(folder.path().join("weaves/leaves/work"))?;
     folder.script("weaves/leaves/work")?;
     std::fs::remove_dir(folder.path().join("bin/ask"))?;
     folder.script("bin/ask")?;
@@ -303,7 +310,7 @@ fn check_0026_json_says_a_missing_command_as_a_fault() -> TestResult {
     let unread = folder.stol(&["check", "--json", "--host", "nothing.json"])?;
 
     assert_eq!(missing.status.code(), Some(1));
-    let said: serde_json::Value = serde_json::from_slice(&missing.stdout)?;
+    let said: serde_json::Value = support::slashed_json(&missing.stdout)?;
     assert_eq!(
         said,
         serde_json::json!({
@@ -320,12 +327,12 @@ fn check_0026_json_says_a_missing_command_as_a_fault() -> TestResult {
         })
     );
     assert_eq!(none.status.code(), Some(1));
-    let said: serde_json::Value = serde_json::from_slice(&none.stdout)?;
+    let said: serde_json::Value = support::slashed_json(&none.stdout)?;
     assert_eq!(said["threading"], "none.json");
     assert!(said.get("weave").is_none(), "{said}");
     assert_eq!(said["faults"][0]["code"], "no-weave");
     assert_eq!(unread.status.code(), Some(2));
-    let said: serde_json::Value = serde_json::from_slice(&unread.stdout)?;
+    let said: serde_json::Value = support::slashed_json(&unread.stdout)?;
     assert!(
         said["error"]
             .as_str()
@@ -355,7 +362,7 @@ fn stol_worker_requests_check_says_a_workers_weave_has_commands() -> TestResult 
     folder.write("wrangler.jsonc", "{}")?;
     let worker = folder.stol(&["check", "--json", "--host", "threading.json"])?;
     assert_eq!(worker.status.code(), Some(1));
-    let said: serde_json::Value = serde_json::from_slice(&worker.stdout)?;
+    let said: serde_json::Value = support::slashed_json(&worker.stdout)?;
     assert_eq!(
         said["faults"],
         serde_json::json!([{
@@ -431,7 +438,7 @@ fn check_0046_says_what_is_heard_and_never_said_and_what_is_said_and_never_heard
     assert_eq!(output.status.code(), Some(1));
 
     let output = folder.stol(&["check", "--json", "--host", "threading.json"])?;
-    let said: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let said: serde_json::Value = support::slashed_json(&output.stdout)?;
     assert_eq!(said["faults"], serde_json::json!([]));
     assert_eq!(said["threading_faults"][0]["code"], "never-said");
     assert_eq!(said["threading_faults"][0]["path"], "/adapters/0/hears/1");

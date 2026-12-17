@@ -7,6 +7,8 @@
 //! every case passed, 1 when one did not, and 2 when a case or a weave
 //! cannot be read.
 
+mod support;
+
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -98,8 +100,9 @@ fn test_in(folder: &Path, args: &[&str]) -> std::io::Result<Output> {
         .output()
 }
 
+/// What stol printed, each path in it written with `/`.
 fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
+    support::slashed(bytes)
 }
 
 /// A case of `WAITS` whose one record, `r1`, is nudged once.
@@ -300,7 +303,7 @@ fn stol_test_json_says_the_same_as_data() -> TestResult {
 
     let output = folder.test(&["--json", "cases"])?;
 
-    let said: Value = serde_json::from_slice(&output.stdout)?;
+    let said: Value = support::slashed_json(&output.stdout)?;
     assert_eq!(
         said["cases"][0],
         json!({
@@ -395,14 +398,22 @@ fn stol_test_what_cannot_be_read_is_said_and_exits_2() -> TestResult {
     let output = folder.test(&["cases", "cases/waits/absent.json"])?;
 
     let said = text(&output.stderr);
+    // A file that is not there is said in the system's own words.
+    let not_there = std::fs::read(folder.0.join("cases/waits/absent.json"))
+        .err()
+        .ok_or("absent.json is there")?;
+    let not_there = [
+        format!("stol: cases/waits/not-there.json: {not_there}"),
+        format!("stol: cases/waits/absent.json: {not_there}"),
+    ];
     for expected in [
         "stol: cases/lost/case.json: the case names no weave, and no lost.stol.json or \
          lost/lost.stol.json is in its folder or above it: say which with \"weave\"\n",
-        "stol: cases/waits/not-there.json: No such file or directory",
+        not_there[0].as_str(),
         "stol: cases/waits/key.json: unknown field `answer`",
         "stol: cases/waits/no-id.json: a record posted has no `id`: {\"title\":\"no id\"}\n",
         "stol: cases/waits/text.json: expected ident at line 1 column 2\n",
-        "stol: cases/waits/absent.json: No such file or directory",
+        not_there[1].as_str(),
     ] {
         assert!(said.contains(expected), "{expected}\n{said}");
     }
@@ -410,7 +421,7 @@ fn stol_test_what_cannot_be_read_is_said_and_exits_2() -> TestResult {
     assert_eq!(output.status.code(), Some(2));
 
     let output = folder.test(&["--json", "cases/waits/text.json"])?;
-    let said: Value = serde_json::from_slice(&output.stdout)?;
+    let said: Value = support::slashed_json(&output.stdout)?;
     assert_eq!(
         said["unread"],
         json!([{ "file": "cases/waits/text.json", "error": "expected ident at line 1 column 2" }])
@@ -638,7 +649,7 @@ fn stol_test_a_case_checks_how_a_record_rests() -> TestResult {
     assert_eq!(output.status.code(), Some(1));
 
     let output = folder.test(&["--json", "cases/issues/b.json"])?;
-    let said: Value = serde_json::from_slice(&output.stdout)?;
+    let said: Value = support::slashed_json(&output.stdout)?;
     let record = &said["cases"][0]["records"]["i1"];
     assert_eq!(record["rests"], json!("returned"));
     assert_eq!(

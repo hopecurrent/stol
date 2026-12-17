@@ -6,13 +6,14 @@
 //! serving a stol that exists only as a weave file; it is talked to
 //! over HTTP and stopped as a process is stopped, by a request to terminate.
 
+#[path = "../../host/tests/support/program.rs"]
+mod program;
+
 use std::error::Error;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
-use nix::sys::signal::{Signal, kill};
-use nix::unistd::Pid;
 use serde_json::json;
 use stol_host::AsItStands;
 use stol_server::http::RECORDS_PATH;
@@ -45,11 +46,6 @@ impl Drop for Scratch {
     }
 }
 
-/// Whether the process `id` is still there.
-fn alive(id: i32) -> bool {
-    kill(Pid::from_raw(id), None).is_ok()
-}
-
 /// **`STOL-host`.** `stol --host <file>` runs what the document says: it
 /// serves the stol the document's weave file defines, on the port the
 /// system picked, and runs the command of the state a record enters with
@@ -71,7 +67,7 @@ async fn stol_host_binary_runs_a_threading_and_stops_when_told() -> TestResult {
     )?;
     let ids = Scratch::new("ids");
     // The command starts a sleep and waits for it, for longer than any test.
-    let command = format!("sleep 60 & echo $! >>{}; wait", ids.0.display());
+    let command = format!("sleep 60 & echo $! >>{}; wait", program::word(&ids.0));
     let document = json!({
         "weave": weave.0,
         "port": 0,
@@ -79,7 +75,7 @@ async fn stol_host_binary_runs_a_threading_and_stops_when_told() -> TestResult {
     });
     let document = Scratch::holding("host.json", &document.to_string())?;
 
-    let mut process = Command::new(env!("CARGO_BIN_EXE_stol"))
+    let mut process = program::stoppable(env!("CARGO_BIN_EXE_stol"))
         .arg("--host")
         .arg(&document.0)
         .stdout(Stdio::piped())
@@ -126,33 +122,31 @@ async fn stol_host_binary_runs_a_threading_and_stops_when_told() -> TestResult {
     assert_eq!(held[0].record["text"], "what next?");
 
     // The command is running: it has written the ID of the sleep it started.
-    let mut sleeping = None;
-    for _ in 0..2_000 {
-        let written = std::fs::read_to_string(&ids.0).unwrap_or_default();
-        if written.ends_with('\n') {
-            sleeping = written.trim().parse::<i32>().ok();
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    let sleeping = sleeping.ok_or("the command never started")?;
-    assert!(alive(sleeping));
+    let sleeping = written(&ids.0).await.ok_or("the command never started")?;
+    assert!(program::alive(&sleeping));
 
-    let id = process.id().ok_or("the process has no ID")?;
-    kill(Pid::from_raw(i32::try_from(id)?), Signal::SIGTERM)?;
+    program::ask_to_stop(&process).await?;
     let status = tokio::time::timeout(Duration::from_secs(20), process.wait()).await??;
 
     assert!(status.success(), "{status}");
-    let mut gone = false;
+    assert!(
+        program::gone(&sleeping).await,
+        "process {sleeping} outlived the host"
+    );
+    Ok(())
+}
+
+/// The first line the file `file` holds, once it holds one, for a bounded
+/// time: the ID a command's `sh` wrote there.
+async fn written(file: &std::path::Path) -> Option<String> {
     for _ in 0..2_000 {
-        gone = !alive(sleeping);
-        if gone {
-            break;
+        let written = std::fs::read_to_string(file).unwrap_or_default();
+        if written.ends_with('\n') {
+            return written.lines().next().map(str::to_string);
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    assert!(gone, "process {sleeping} outlived the host");
-    Ok(())
+    None
 }
 
 /// **`STOL-host`.** A threading the binary cannot run ends the process
@@ -184,8 +178,6 @@ async fn stol_host_binary_refuses_a_document_with_an_unknown_key() -> TestResult
 /// it, as a process.
 #[tokio::test]
 async fn stol_host_binary_runs_a_weave_and_its_leaves_folder() -> TestResult {
-    use std::os::unix::fs::PermissionsExt;
-
     let folder = std::env::temp_dir().join(format!("stol-binary-{}-alone", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join("leaves"))?;
@@ -205,9 +197,7 @@ async fn stol_host_binary_runs_a_weave_and_its_leaves_folder() -> TestResult {
         })
         .to_string(),
     )?;
-    let check = folder.join("leaves").join("check");
-    std::fs::write(&check, "#!/bin/sh\ngrep -q '\"ok\":true'\n")?;
-    std::fs::set_permissions(&check, std::fs::Permissions::from_mode(0o755))?;
+    program::program(folder.join("leaves").join("check"), "grep -q '\"ok\":true'")?;
 
     let mut process = Command::new(env!("CARGO_BIN_EXE_stol"))
         .arg(&weave)
@@ -288,7 +278,7 @@ async fn stol_restart_a_command_running_when_the_stol_was_killed_has_failed() ->
             "start": "asked",
             "state": {
                 "asked": {
-                    "run": format!("echo ran >>'{}'; sleep 2", ran.0.display()),
+                    "run": format!("echo ran >>{}; sleep 2", program::word(&ran.0)),
                     "move": [{ "completed": "answered" }, { "failed": "broken" }]
                 },
                 "answered": {}, "broken": {}
@@ -338,15 +328,16 @@ async fn stol_restart_a_command_running_when_the_stol_was_killed_has_failed() ->
     Ok(())
 }
 
-/// **`STOL-stop-with-stdin`.** A program starts a stol with
-/// `--stop-with-stdin` and a pipe to it, and is killed outright, so it can
-/// send no signal: the stol ends all the same, and so does the command it
-/// was running. Without the flag a stol outlives the end of its standard
-/// input: every other test here runs one so.
+/// **`STOL-stop-with-stdin`.** A stol is started with `--stop-with-stdin`
+/// and a pipe to it, and the program that holds the pipe's other end is
+/// killed outright, so it can send no signal: the stol ends all the same,
+/// and so does the command it was running. Without the flag a stol
+/// outlives the end of its standard input: every other test here runs one
+/// so.
 #[tokio::test]
 async fn stol_stop_with_stdin_ends_with_the_program_that_started_it() -> TestResult {
     let ids = Scratch::new("parent-ids");
-    let pipe = Scratch::new("parent-pipe");
+    let holder = Scratch::new("parent-holder");
     let weave = Scratch::holding(
         "parent-weave.json",
         &json!({
@@ -354,7 +345,7 @@ async fn stol_stop_with_stdin_ends_with_the_program_that_started_it() -> TestRes
             "start": "asked",
             "state": {
                 "asked": {
-                    "run": format!("sleep 60 & echo $! >>'{}'; wait", ids.0.display()),
+                    "run": format!("sleep 60 & echo $! >>{}; wait", program::word(&ids.0)),
                     "move": [{ "completed": "answered" }]
                 },
                 "answered": {}
@@ -362,16 +353,16 @@ async fn stol_stop_with_stdin_ends_with_the_program_that_started_it() -> TestRes
         })
         .to_string(),
     )?;
-    // The program that starts the stol: a shell that holds the pipe's other
-    // end, says the stol's process ID and waits.
-    let script = r#"mkfifo "$2"
-        "$1" "$3" --port 0 --stop-with-stdin <"$2" &
-        exec 3>"$2"
+    // A shell starts the stol with a pipe to its stdin, and says its
+    // process ID. The pipe's other end is held by a program of its own,
+    // which writes its process ID to a file and waits.
+    let script = r#"sh -c 'echo $$ >>"$1"; exec sleep 600' sh "$3" |
+            "$1" "$2" --port 0 --stop-with-stdin &
         echo "process $!"
         wait"#;
     let mut parent = Command::new("sh")
         .args(["-c", script, "sh", env!("CARGO_BIN_EXE_stol")])
-        .args([&pipe.0, &weave.0])
+        .args([&weave.0, &holder.0])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .kill_on_drop(true)
@@ -382,7 +373,7 @@ async fn stol_stop_with_stdin_ends_with_the_program_that_started_it() -> TestRes
     while stol.is_none() || base.is_none() {
         let line = lines.next_line().await?.ok_or("the stol never listened")?;
         if let Some(id) = line.strip_prefix("process ") {
-            stol = Some(id.parse::<i32>()?);
+            stol = Some(id.to_string());
         } else if let Some((_, url)) = line.split_once(" listening on ") {
             base = Some(url.to_string());
         }
@@ -394,29 +385,18 @@ async fn stol_stop_with_stdin_ends_with_the_program_that_started_it() -> TestRes
         .json(&json!({}))
         .send()
         .await?;
-    let mut sleeping = None;
-    for _ in 0..2_000 {
-        let written = std::fs::read_to_string(&ids.0).unwrap_or_default();
-        if written.ends_with('\n') {
-            sleeping = written.trim().parse::<i32>().ok();
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    let sleeping = sleeping.ok_or("the command never started")?;
-    assert!(alive(stol) && alive(sleeping));
+    let sleeping = written(&ids.0).await.ok_or("the command never started")?;
+    let holding = written(&holder.0).await.ok_or("nothing holds the pipe")?;
+    assert!(program::alive(&stol) && program::alive(&sleeping));
 
-    parent.kill().await?;
+    program::end(&holding);
 
-    for _ in 0..2_000 {
-        if !alive(stol) && !alive(sleeping) {
-            return Ok(());
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
+    if program::gone(&stol).await && program::gone(&sleeping).await {
+        return Ok(());
     }
-    let left = (alive(stol), alive(sleeping));
-    for id in [stol, sleeping] {
-        let _ = kill(Pid::from_raw(id), Signal::SIGKILL);
+    let left = (program::alive(&stol), program::alive(&sleeping));
+    for id in [&stol, &sleeping, &holding] {
+        program::end(id);
     }
     Err(format!("outlived the program that started it (stol, command): {left:?}").into())
 }
