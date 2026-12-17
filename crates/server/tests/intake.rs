@@ -12,8 +12,10 @@
 //! while the test runs. Nothing the test checks hangs on that length: an
 //! idea asks until a ruling is kept, however often that is.
 
+#[path = "../../host/tests/support/program.rs"]
+mod program;
+
 use std::error::Error;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -71,9 +73,7 @@ impl Scratch {
 
     /// The file `stubs/<name>`, a script that runs `body`.
     fn stub(&self, name: &str, body: &str) -> TestResult {
-        let path = self.at("stubs").join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n"))?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        program::program(self.at("stubs").join(name), body)?;
         Ok(())
     }
 }

@@ -4,6 +4,9 @@
 //! here; no spec id names the dashboard yet, so each test names the
 //! decision.
 
+#[path = "../../host/tests/support/program.rs"]
+mod program;
+
 use std::error::Error;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -12,8 +15,6 @@ use std::sync::{Arc, Mutex};
 use axum::Router;
 use axum::extract::{Request, State};
 use axum::routing::get;
-use nix::sys::signal::{Signal, kill};
-use nix::unistd::Pid;
 use serde_json::{Value, json};
 use stol_host::serve::sha256;
 use stol_server::stol::RunningStol;
@@ -97,7 +98,7 @@ impl Dash {
         threadings: &[&PathBuf],
         token: bool,
     ) -> Result<Self, Box<dyn Error + Send + Sync>> {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_stol"));
+        let mut command = program::stoppable(env!("CARGO_BIN_EXE_stol"));
         command
             .arg("dash")
             .args(threadings)
@@ -138,8 +139,7 @@ impl Dash {
     /// Stop the dashboard as a process is stopped, and say that it exited
     /// with success.
     async fn stop(mut self) -> TestResult {
-        let id = self.process.id().ok_or("dash has no ID")?;
-        kill(Pid::from_raw(i32::try_from(id)?), Signal::SIGTERM)?;
+        program::ask_to_stop(&self.process).await?;
         let status = self.process.wait().await?;
         assert!(status.success(), "{status}");
         Ok(())

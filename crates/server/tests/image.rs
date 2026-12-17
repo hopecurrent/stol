@@ -13,8 +13,10 @@
 //! threading names. The fake writes each `-e NAME` it is given, and the
 //! value of `NAME` in its own environment, to a second file.
 
+#[path = "../../host/tests/support/program.rs"]
+mod program;
+
 use std::error::Error;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -79,9 +81,7 @@ impl Weave {
 
     /// Write `body` as the sh script `name` in the folder, executable.
     fn script(&self, name: &str, body: &str) -> Result<(), Failure> {
-        let path = self.0.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n"))?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        program::program(self.0.join(name), body)?;
         Ok(())
     }
 
@@ -172,8 +172,11 @@ impl Weave {
 
     /// The `PATH` with the fake `docker` first, the machine's after it.
     fn path(&self) -> String {
-        let machine = std::env::var("PATH").unwrap_or_default();
-        format!("{}:{machine}", self.0.join("bin").display())
+        let machine = std::env::var_os("PATH").unwrap_or_default();
+        let folders = std::iter::once(self.0.join("bin")).chain(std::env::split_paths(&machine));
+        std::env::join_paths(folders)
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default()
     }
 }
 
