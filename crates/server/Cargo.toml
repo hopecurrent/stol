@@ -5,6 +5,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+# `cargo run` starts stol, beside the tests' stand-in.
+default-run = "stol"
 
 [lints]
 workspace = true
@@ -39,3 +41,13 @@ jsonschema = { version = "0.65", default-features = false }
 [[bin]]
 name = "stol"
 path = "src/main.rs"
+
+# The stand-in a test puts on a PATH in place of a program stol finds by
+# its name, as `docker` (crates/host/tests/support/program.rs, `on_path`).
+# Test code: never released, as a release, the host image and the README
+# each build `--bin stol` alone.
+[[bin]]
+name = "stand-in"
+path = "../host/tests/support/stand-in.rs"
+test = false
+doc = false
