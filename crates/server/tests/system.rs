@@ -32,7 +32,7 @@ use serde_json::{Value, json};
 use stol_core::Exited;
 use stol_engine::Line;
 use stol_engine::construct::{Command as EngineCommand, Verb};
-use stol_server::command::{DEFAULT_LIMIT, Leaves, Ran, run_line, run_list, unfound};
+use stol_server::command::{DEFAULT_LIMIT, Leaves, Missing, Ran, run_line, run_list};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 type Failure = Box<dyn Error + Send + Sync>;
@@ -206,11 +206,9 @@ async fn decision_0054_point_5_a_leaf_file_is_started() -> TestResult {
     program::program(&leaf, r#"printf '%s|' "$@"; cat"#)?;
     let path = leaf.to_string_lossy().into_owned();
 
-    let refused = unfound(
-        &Leaves::none(),
-        &[checking(Line::List(vec![path.clone()]))],
-        &scratch.0,
-    );
+    let commands = [checking(Line::List(vec![path.clone()]))];
+    let here = unfound(&Leaves::none(), &commands, &scratch.0, false);
+    let inside = unfound(&Leaves::none(), &commands, &scratch.0, true);
     let listed = run_list(
         &[path, "a b".to_string(), "$c".to_string()],
         Duration::from_secs(20),
@@ -224,7 +222,8 @@ async fn decision_0054_point_5_a_leaf_file_is_started() -> TestResult {
     )
     .await;
 
-    assert_eq!(refused, []);
+    assert_eq!(here, []);
+    assert_eq!(inside, []);
     assert_eq!(listed.exited(), Exited::Completed, "{}", listed.said());
     assert_eq!(String::from_utf8_lossy(&listed.stdout), "a b|$c|{}");
     assert_eq!(lined.exited(), Exited::Completed, "{}", lined.said());
@@ -232,9 +231,25 @@ async fn decision_0054_point_5_a_leaf_file_is_started() -> TestResult {
     Ok(())
 }
 
-/// **`STOL-command`**; decision 0054, point 5. A file that cannot be run
-/// is refused at the start, with why: on every system, one that is not
-/// there, and a folder where a file is looked for.
+/// **`STOL-command`.** `command::unfound`, the one place these tests call
+/// it: each of `commands` that cannot be run where it will run, `inside`
+/// the weave's image or on this machine.
+fn unfound(
+    leaves: &Leaves,
+    commands: &[EngineCommand],
+    folder: &Path,
+    inside: bool,
+) -> Vec<Missing> {
+    stol_server::command::unfound(leaves, commands, folder, inside)
+}
+
+/// **`STOL-command`**; decision 0054, point 5; decision 0029, points 1 and
+/// 2. A file that cannot be run is refused at the start, with why: on
+/// every system, one that is not there, and a folder where a file is
+/// looked for, whether the command runs on this machine or inside the
+/// weave's image. A list whose program is a path is that file on this
+/// machine, and is refused when it is not there; inside the image it names
+/// a file in the image, which is not looked for here.
 #[test]
 fn decision_0054_point_5_a_file_that_cannot_be_run_is_refused() -> TestResult {
     let scratch = Scratch::new("unrunnable")?;
@@ -242,14 +257,29 @@ fn decision_0054_point_5_a_file_that_cannot_be_run_is_refused() -> TestResult {
     let commands = [
         checking(Line::String("absent".to_string())),
         checking(Line::String("folder".to_string())),
+        checking(Line::List(vec![
+            "/stol-system-test-nowhere/check".to_string(),
+        ])),
     ];
+    let why = |inside: bool| -> Vec<&str> {
+        unfound(&Leaves::none(), &commands, &scratch.0, inside)
+            .iter()
+            .map(|missing| missing.why)
+            .collect()
+    };
 
-    let why: Vec<&str> = unfound(&Leaves::none(), &commands, &scratch.0)
-        .iter()
-        .map(|missing| missing.why)
-        .collect();
+    let here = why(false);
+    let inside = why(true);
 
-    assert_eq!(why, ["there is no such file", "it is not a file"]);
+    assert_eq!(
+        here,
+        [
+            "there is no such file",
+            "it is not a file",
+            "there is no such file"
+        ]
+    );
+    assert_eq!(inside, ["there is no such file", "it is not a file"]);
     Ok(())
 }
 
@@ -1129,23 +1159,25 @@ mod unix {
         Ok(())
     }
 
-    /// **`STOL-command`**; decision 0054, point 5. On Unix a file can be
-    /// run when it has an execute bit: one with none is refused at the
-    /// start, with why.
+    /// **`STOL-command`**; decision 0054, point 5, and decision 0055. On
+    /// Unix a file can be run on this machine when it has an execute bit:
+    /// one with none is refused at the start, with why. Run inside the
+    /// weave's image it is not refused: the image's build sets its mode.
     #[test]
     fn decision_0054_point_5_a_file_with_no_execute_bit_is_refused() -> TestResult {
         let scratch = Scratch::new("no-bit")?;
         std::fs::create_dir_all(scratch.at("leaves"))?;
-        std::fs::write(scratch.at("leaves").join("check"), "exit 0\n")?;
+        let leaf = scratch.at("leaves").join("check");
+        std::fs::write(&leaf, "exit 0\n")?;
+        std::fs::set_permissions(&leaf, std::fs::Permissions::from_mode(0o644))?;
+        let commands = [checking(Line::String("check".to_string()))];
 
-        let refused = unfound(
-            &Leaves::none(),
-            &[checking(Line::String("check".to_string()))],
-            &scratch.0,
-        );
+        let here = unfound(&Leaves::none(), &commands, &scratch.0, false);
+        let inside = unfound(&Leaves::none(), &commands, &scratch.0, true);
 
-        let why: Vec<&str> = refused.iter().map(|missing| missing.why).collect();
+        let why: Vec<&str> = here.iter().map(|missing| missing.why).collect();
         assert_eq!(why, ["it cannot be run: it is not executable"]);
+        assert_eq!(inside, []);
         Ok(())
     }
 
@@ -1275,11 +1307,9 @@ mod windows {
         let check = scratch.at("leaves").join("check");
         std::fs::write(&check, "echo \"by $0\"\n")?;
 
-        let refused = unfound(
-            &Leaves::none(),
-            &[checking(Line::String("check".to_string()))],
-            &scratch.0,
-        );
+        let commands = [checking(Line::String("check".to_string()))];
+        let here = unfound(&Leaves::none(), &commands, &scratch.0, false);
+        let inside = unfound(&Leaves::none(), &commands, &scratch.0, true);
         let done = run_list(
             &[check.to_string_lossy().into_owned()],
             Duration::from_secs(20),
@@ -1287,7 +1317,8 @@ mod windows {
         )
         .await;
 
-        assert_eq!(refused, []);
+        assert_eq!(here, []);
+        assert_eq!(inside, []);
         assert_eq!(done.exited(), Exited::Completed, "{}", done.said());
         let said = String::from_utf8_lossy(&done.stdout);
         assert!(
