@@ -34,7 +34,20 @@
 //!   write's bytes at the end of the file. Cut short of its newline, the
 //!   next open removes them; whole, the line is replayed, though the step
 //!   that wrote it was failed: the disk failed to say it was written, not
-//!   that it was not.
+//!   that it was not. So does a process that ends after a cut was made
+//!   and its flush failed, before a later write's flush made the file's
+//!   new length durable.
+//! - A file another program shortened while the stol ran, below the whole
+//!   lines this journal wrote, is written no more: the write that finds it
+//!   fails, writing nothing, and so does every later write of this
+//!   journal, whatever the file's length is then. What the journal holds
+//!   in memory is no longer what the file holds, and a line written after
+//!   a shortened file's end, or after bytes put back in its place, would
+//!   make a file that does not open again. Each step that writes fails;
+//!   what is held is still read. The stol started again reads the file as
+//!   it is then. A file another program lengthened is cut back to the
+//!   whole lines, as a failed write's bytes are: the journal cannot tell
+//!   the two apart.
 //!
 //! A step is one write ([`Keep::one_write`]): its lines are held while it
 //! runs and written, with the `Idempotency-Key` of the post the step was
@@ -127,6 +140,9 @@ pub struct Journal<R> {
     kept: MemoryStore<R>,
     /// A step's writes, while the host holds them.
     holding: Option<Holding<R>>,
+    /// Whether the file was found shorter than its whole lines: from then
+    /// on nothing is written ([`Journal::cut`]).
+    shortened: bool,
 }
 
 /// **`STOL-writer`.** The lock that one stol at a time writes a journal:
@@ -212,6 +228,14 @@ impl Lock {
         })?;
         Ok(Self { _file: file })
     }
+}
+
+/// Why a journal whose file another program shortened writes nothing
+/// more.
+fn shortened() -> io::Error {
+    io::Error::other(
+        "the journal's file is shorter than what this stol wrote to it: another program          shortened it while the stol ran, so nothing more is written to it; stop the stol, and          start it again to read the file as it is now",
+    )
 }
 
 /// Replay `line` onto `kept`, as [`Journal::open`] reads it.
@@ -303,6 +327,7 @@ where
             len: whole as u64,
             kept,
             holding: None,
+            shortened: false,
         })
     }
 
@@ -352,8 +377,28 @@ where
     /// when it holds more: the bytes a failed write left past them. The
     /// cut is pending while the file is longer than its whole lines, which
     /// the file's own length says.
+    ///
+    /// A cut made whose flush fails leaves the file as long as its whole
+    /// lines, so it is not tried again: the next write's flush makes the
+    /// file's new length durable, as a flush of data does the length it
+    /// needs to read it back, and the cut with it.
+    ///
+    /// # Errors
+    ///
+    /// An [`io::Error`] when the file's length cannot be read or the cut
+    /// cannot be made, and one saying so when the file is shorter than
+    /// its whole lines, another program having shortened it: then and from
+    /// then on, as the module says.
     fn cut(&mut self) -> io::Result<()> {
-        if self.file.metadata()?.len() != self.len {
+        if self.shortened {
+            return Err(shortened());
+        }
+        let on_disk = self.file.metadata()?.len();
+        if on_disk < self.len {
+            self.shortened = true;
+            return Err(shortened());
+        }
+        if on_disk > self.len {
             self.file.set_len(self.len)?;
             self.file.sync_data()?;
         }
