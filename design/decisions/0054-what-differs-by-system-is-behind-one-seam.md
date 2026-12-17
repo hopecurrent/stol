@@ -72,6 +72,15 @@ signals heard, its arguments passed as they are. What changed there, with the re
 - A line holding a `\` is a path or a command line, never a name, on every system and every
   place, as `/` makes one (finding 167). On Unix a file in `leaves/` whose name holds a `\` is no
   longer found for a line of that name: the line is run with `sh -c` as it is written.
+- A list's first item holding a `\` is a path, as one holding a `/` is, by the same rule in
+  `stol-host` (`threading::is_path`), and the system the place was built for is not asked
+  (finding 171). With no `image`, the start and `stol check --host` now look for it on this
+  machine, and refuse a weave whose item is not there or cannot be run, as on Windows: a list
+  whose first item is `C:\x\check` now does not start on Unix, where before it started and the
+  command failed when it ran. Unix itself still runs a program whose name holds no `/` by
+  looking on the `PATH`, so a program on the `PATH` whose name holds a `\` is now refused at
+  the start; no weave that runs on Windows could name one. With an `image`, such an item names a
+  file in the image and is not looked for, as before (decision 0055, point 2).
 - With an `image`, the start and `stol check --host` ask only that a leaf file is there, and no
   longer whether it has an execute bit (decision 0055).
 
