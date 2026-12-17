@@ -92,7 +92,7 @@ pub(crate) fn found(leaves: &Leaves, line: Line, folder: &Path, inside: bool) ->
 }
 
 /// **`STOL-command`.** Why each of `commands` cannot be run, one line for
-/// each, as [`unfound_as_run`] finds them, run `inside` an image or not:
+/// each, as [`unfound`] finds them, run `inside` an image or not:
 /// what a host's start refuses with.
 pub(crate) fn missing(
     leaves: &Leaves,
@@ -100,7 +100,7 @@ pub(crate) fn missing(
     folder: &Path,
     inside: bool,
 ) -> Vec<String> {
-    unfound_as_run(leaves, commands, folder, inside)
+    unfound(leaves, commands, folder, inside)
         .iter()
         .map(ToString::to_string)
         .collect()
@@ -136,13 +136,6 @@ impl fmt::Display for Missing {
     }
 }
 
-/// **`STOL-command`.** Each of `commands` that cannot be run on this
-/// machine, as `unfound_as_run` finds them for a weave with no image.
-#[must_use]
-pub fn unfound(leaves: &Leaves, commands: &[EngineCommand], folder: &Path) -> Vec<Missing> {
-    unfound_as_run(leaves, commands, folder, false)
-}
-
 /// **`STOL-command`.** Each of `commands` that cannot be run where it
 /// will run, found as `found` finds it, before any is started: what a
 /// host's start and `stol check --host` both ask.
@@ -154,17 +147,18 @@ pub fn unfound(leaves: &Leaves, commands: &[EngineCommand], folder: &Path) -> Ve
 /// command runs:
 ///
 /// - on this machine, with no image: a file that is not there, is not a
-///   file, or this system cannot run ([`system::why_not_run`]) is one
+///   file, or this system cannot run (`system::why_not_run`) is one
 ///   [`Missing`] here;
-/// - `inside` the weave's image (decision 0029, points 1 and 2): the
-///   image is built from `folder`, so a leaf file that is not there or is
-///   not a file is one [`Missing`], and whether this machine could run it
-///   is not asked, on any system. A list's path names a file in the image,
-///   which this machine cannot look at, and is not checked.
+/// - `inside` the weave's image (decision 0029, points 1 and 2; decision
+///   0055): the image is built from `folder`, so a leaf file that is not
+///   there or is not a file is one [`Missing`], and whether this machine
+///   could run it is not asked, on any system. A list's path names a file
+///   in the image, which this machine cannot look at, and is not checked.
 ///
 /// A command line the host runs with `sh -c`, its own or the state's, is
 /// not checked.
-pub(crate) fn unfound_as_run(
+#[must_use]
+pub fn unfound(
     leaves: &Leaves,
     commands: &[EngineCommand],
     folder: &Path,

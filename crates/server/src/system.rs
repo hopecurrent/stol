@@ -1,7 +1,11 @@
 //! What differs by system, behind one seam (decision 0054). Outside this
 //! module no source of this repository says `cfg(unix)`, `cfg(windows)` or
 //! `target_os`, uses `std::os::` or `nix`, or names a signal (point 1).
-//! Each system has a file of its own, with the same items under the same
+//! Test code is not source here: the tests of these four things
+//! (`crates/server/tests/system.rs`) and the tests' one helper that makes
+//! a program (`crates/host/tests/support/program.rs`) each have a part for
+//! each system, and the test of point 7 reads every other file. Each
+//! system has a file of its own, with the same items under the same
 //! signatures.
 //!
 //! What the place needs, and nothing more:
@@ -29,7 +33,7 @@ mod unix;
 #[cfg(unix)]
 pub use unix::told_to_stop;
 #[cfg(unix)]
-use unix::{NO_SHELL, why_file_not_run};
+use unix::{NO_SHELL, is_shell, why_file_not_run};
 #[cfg(unix)]
 pub(crate) use unix::{Tree, line, program, start};
 
@@ -38,7 +42,7 @@ mod windows;
 #[cfg(windows)]
 pub use windows::told_to_stop;
 #[cfg(windows)]
-use windows::{NO_SHELL, why_file_not_run};
+use windows::{NO_SHELL, is_shell, why_file_not_run};
 #[cfg(windows)]
 pub(crate) use windows::{Tree, line, program, start};
 
@@ -77,13 +81,14 @@ pub(crate) fn why_not_there(path: &Path) -> Option<&'static str> {
     file_at(path).err()
 }
 
-/// Whether `command` runs `sh`.
+/// Whether `command` runs `sh`, by the system's one rule (`is_shell`).
 fn runs_shell(command: &Command) -> bool {
-    command.as_std().get_program() == SHELL
+    is_shell(command.as_std().get_program())
 }
 
-/// `error`, the reason `command` could not be started, in words: a
-/// missing `sh` is said to be missing (decision 0054, point 4).
+/// `error`, the reason a command could not be started, in words: a
+/// missing `sh`, when it is the `shell` that is started, is said to be
+/// missing (decision 0054, point 4).
 fn not_started(shell: bool, error: io::Error) -> io::Error {
     if shell && error.kind() == io::ErrorKind::NotFound {
         io::Error::new(io::ErrorKind::NotFound, NO_SHELL)

@@ -241,8 +241,15 @@ every system passed.
 **Not proven until it runs on GitHub.** The Windows build, its checks
 and the zip were run on a Windows 11 desk with the workflow's commands;
 the runners, the release job reading the zip, and the check on
-`windows-latest` were not. The check on Windows is red until the tests
-compile there (plan item 39.2).
+`windows-latest` were not. The tests compile on Windows since plan item
+39.2. On the Windows 11 desk, 2026-12-17, every test target of
+`stol-server` passed but three: ten tests of `deploy.rs`, which need `jq`
+and fail without it (finding 164), and one test each in `journal.rs` and
+the journal's own tests, which read or open a journal file while a
+journal has it open, as the lock of plan item 38.3 now refuses; their
+tests change with it. The coverage floor on Windows was not measured.
+Whether the check is green on `windows-latest` is known only when it runs
+there.
 
 ## After the tag
 

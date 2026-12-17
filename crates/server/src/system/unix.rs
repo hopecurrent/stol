@@ -2,6 +2,7 @@
 //! its own, a file is run when it has an execute bit, and the program stops
 //! at an interrupt or a request to terminate.
 
+use std::ffi::OsStr;
 use std::fs::Metadata;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
@@ -15,8 +16,15 @@ use tokio::signal::unix::{SignalKind, signal};
 
 use super::{SHELL, not_started, runs_shell};
 
-/// What a command that runs a line says when no `sh` is found.
+/// What a command that is run by `sh` says when no `sh` is found: a line,
+/// and a list that names `sh`, are run by it.
 pub(super) const NO_SHELL: &str = "no `sh` is found on the PATH, and a line is run by `sh`";
+
+/// Whether `program` names the shell: it is `sh`, as the seam names it to
+/// run a line, and as a list's first item may.
+pub(super) fn is_shell(program: &OsStr) -> bool {
+    program == SHELL
+}
 
 /// Start `command` so that everything it starts ends with it: it leads a
 /// process group of its own, which its [`Tree`] kills, and it is killed
