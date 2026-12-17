@@ -42,6 +42,20 @@ key it knows. The flags `--weave`, `--port`, `--listen`, `--data` and
 `--run <name>=<command>` each say one of these, and a flag given beside
 `--host` stands over the file.
 
+### One stol for each `data`
+
+One stol at a time keeps its records in a file. While a stol runs with
+`data`, it holds a lock on a small file beside it, named as the `data`
+file with `.lock` added: `dev.journal.lock` beside `dev.journal`. A
+second stol started over the same file does not start, and says another
+stol is running with its records there. The lock file holds nothing, and
+is left behind when the stol stops; a stol that was killed leaves it too,
+and it stops no one, since the lock ends with the stol that held it. The
+records file itself is not locked: any program can read it, or copy it
+for a backup, while the stol runs. A stol whose `data` is in a folder it
+cannot write to does not start, as it cannot make the lock file there. A
+stol with no `data` keeps its records in memory and takes no lock.
+
 ### Where a command is found
 
 The host finds a command in this order: the threading's `leaves`, then

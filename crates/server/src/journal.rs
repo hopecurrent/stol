@@ -18,8 +18,12 @@
 //!
 //! What is guaranteed of the file, on every system:
 //!
-//! - One journal writes it (**`STOL-writer`**): it is locked while a
-//!   journal has it open, and a second does not open it.
+//! - One stol writes it (**`STOL-writer`**): before a stol opens it, it
+//!   takes the journal's lock (`Lock`), on a small file beside it, the
+//!   journal's name with `.lock` added (`dev.journal.lock`), and holds it
+//!   while the stol runs; a second stol does not take it, and does not
+//!   start. The journal itself is not locked: any program can read it
+//!   while a stol runs, to back it up or to look at it.
 //! - Each line is written at the end of the file's whole lines, never
 //!   where an earlier write stopped, and flushed to the disk before the
 //!   store says it is written.
@@ -42,9 +46,10 @@
 //! what a step produced is not one this store writes.
 
 use std::{
-    fs::{File, OpenOptions, TryLockError},
+    ffi::OsString,
+    fs::{self, File, OpenOptions, TryLockError},
     io::{self, Read, Seek, SeekFrom, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -124,6 +129,91 @@ pub struct Journal<R> {
     holding: Option<Holding<R>>,
 }
 
+/// **`STOL-writer`.** The lock that one stol at a time writes a journal:
+/// held by the stol for as long as it runs, taken before it opens the
+/// journal.
+///
+/// It is a lock on the lock file beside the journal, the journal's name
+/// with `.lock` added, in the same folder: `dev.journal` is locked by
+/// `dev.journal.lock`. The lock is the system's own (`File::try_lock`):
+/// the open file holds it, not the file's being there, and the system
+/// lets it go however the process ends. So a lock file a killed stol left
+/// behind stops no one, and the lock file is never removed: removed while
+/// a stol held it, a second stol would make a new one and lock that. It
+/// holds nothing: on a system whose locks bind every program, nothing in a
+/// locked file can be read while a stol runs, so what it said could not
+/// be read when it mattered.
+///
+/// The journal is not locked, so any program can read it while a stol
+/// runs, on every system. A lock on the journal itself would keep every
+/// other program from reading it on a system whose locks bind every
+/// program, as Windows' do, and keep none on one whose locks bind only a
+/// program that asks for one, as Unix's do: the same stol would behave
+/// differently by system (decision 0057).
+#[derive(Debug)]
+pub(crate) struct Lock {
+    /// The lock file, open and locked.
+    _file: File,
+}
+
+impl Lock {
+    /// Take the lock of the journal at `journal`, making the journal and
+    /// its lock file when there are none.
+    ///
+    /// The lock file is found from the journal's path with every link and
+    /// `..` resolved, so each spelling of the path, relative or not, and a
+    /// symbolic link to the journal, find the same lock. Two names of one
+    /// file by a hard link do not: each has its own lock file, and the lock
+    /// does not hold between them.
+    ///
+    /// # Errors
+    ///
+    /// One of kind [`io::ErrorKind::ResourceBusy`] when another stol holds
+    /// the lock, in this process or another. An [`io::Error`] naming the
+    /// file when the journal cannot be made, or the lock file cannot be
+    /// opened, made or locked: in a folder this account cannot write to, a
+    /// stol whose journal is there does not start.
+    pub(crate) fn take(journal: &Path) -> io::Result<Self> {
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(journal)?;
+        let mut name = OsString::from(fs::canonicalize(journal)?);
+        name.push(".lock");
+        let path = PathBuf::from(name);
+        let named = |error: io::Error| {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "the lock file of {}, {}, cannot be made or locked: {error}",
+                    journal.display(),
+                    path.display()
+                ),
+            )
+        };
+        let file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(named)?;
+        file.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => io::Error::new(
+                io::ErrorKind::ResourceBusy,
+                format!(
+                    "another stol is running with its records in {}: stop it, or give this one \
+                     another file (data, or --data)",
+                    journal.display()
+                ),
+            ),
+            TryLockError::Error(error) => named(error),
+        })?;
+        Ok(Self { _file: file })
+    }
+}
+
 /// Replay `line` onto `kept`, as [`Journal::open`] reads it.
 fn replay<R: Clone>(line: Line<R>, kept: &mut MemoryStore<R>) {
     // The store in memory cannot fail.
@@ -162,42 +252,24 @@ where
     /// again. The store opens without it. The directory the file lives in is
     /// not created.
     ///
-    /// **`STOL-writer`.** The file is locked, before it is read, for as long
-    /// as the journal is open, and the system lets the lock go however the
-    /// process ends, so two stols never write one file: each line is written
-    /// at the end of the whole lines this journal read, and a second writer
-    /// would write over the first's. The lock is the system's own
-    /// (`File::try_lock`). On a system whose locks bind every program, not
-    /// only one that asks for a lock, no other program can read the file
-    /// either until the journal is closed.
+    /// **`STOL-writer`.** The journal does not lock the file: a stol takes
+    /// the journal's lock (`Lock`) before it opens it, so two stols never write
+    /// one file. Each line is written at the end of the whole lines this
+    /// journal read, and a second writer would write over the first's.
     ///
     /// # Errors
     ///
-    /// One of kind [`io::ErrorKind::ResourceBusy`] when another journal has
-    /// the file open, in this process or another. An [`io::Error`] when the
-    /// file cannot be opened, locked, read or cut back, and one of kind
-    /// [`io::ErrorKind::InvalidData`] naming the line when a whole line is
-    /// not one this store wrote: that is damage, not a crash, and the store
-    /// does not guess past it.
+    /// An [`io::Error`] when the file cannot be opened, read or cut back,
+    /// and one of kind [`io::ErrorKind::InvalidData`] naming the line when
+    /// a whole line is not one this store wrote: that is damage, not a
+    /// crash, and the store does not guess past it.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
-        let path = path.as_ref();
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(path)?;
-        file.try_lock().map_err(|error| match error {
-            TryLockError::WouldBlock => io::Error::new(
-                io::ErrorKind::ResourceBusy,
-                format!(
-                    "another stol is running with its records in {}: stop it, or give this one \
-                     another file (data, or --data)",
-                    path.display()
-                ),
-            ),
-            TryLockError::Error(error) => error,
-        })?;
 
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;

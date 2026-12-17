@@ -147,8 +147,12 @@ impl fmt::Display for Missing {
 /// command runs:
 ///
 /// - on this machine, with no image: a file that is not there, is not a
-///   file, or this system cannot run (`system::why_not_run`) is one
-///   [`Missing`] here;
+///   file, or this system cannot run as it will be started is one
+///   [`Missing`] here. A list's file is started as it is
+///   (`system::why_not_run`); a line's is run by `sh -c`, so `sh` must be
+///   found too, whatever the file's name (`system::why_line_not_run`):
+///   on Windows a `.cmd` file a line names needs `sh`, though Windows runs
+///   it by itself when a list names it;
 /// - `inside` the weave's image (decision 0029, points 1 and 2; decision
 ///   0055): the image is built from `folder`, so a leaf file that is not
 ///   there or is not a file is one [`Missing`], and whether this machine
@@ -174,8 +178,10 @@ pub fn unfound(
             let path = file_of(leaves, name, list && !inside, folder)?;
             let why = if inside {
                 system::why_not_there(&path)?
-            } else {
+            } else if list {
                 system::why_not_run(&path)?
+            } else {
+                system::why_line_not_run(&path)?
             };
             Some(Missing {
                 state: command.state.clone(),

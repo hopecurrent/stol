@@ -15,9 +15,10 @@
 //!   dropped, and left alone once it is `done`, having ended by itself;
 //! - why a file cannot be run, when it cannot (`why_not_run`), and the
 //!   command that starts a program with its arguments (`program`), each
-//!   argument reaching it as it is written; beside it, why there is no
-//!   file at a path at all (`why_not_there`), the same on every system, for
-//!   a file this machine does not run;
+//!   argument reaching it as it is written; beside it, why a file a line
+//!   names cannot be run by that line (`why_line_not_run`), and why there
+//!   is no file at a path at all (`why_not_there`), the same on every
+//!   system, for a file this machine does not run;
 //! - the command that runs a line (`line`): `sh -c <line>`, `sh` found on
 //!   the `PATH` on every system (point 4);
 //! - the wait until this program is asked to stop ([`told_to_stop`]).
@@ -33,7 +34,7 @@ mod unix;
 #[cfg(unix)]
 pub use unix::told_to_stop;
 #[cfg(unix)]
-use unix::{NO_SHELL, is_shell, why_file_not_run};
+use unix::{NO_SHELL, is_shell, shell_found, why_file_not_run};
 #[cfg(unix)]
 pub(crate) use unix::{Tree, line, program, start};
 
@@ -42,7 +43,7 @@ mod windows;
 #[cfg(windows)]
 pub use windows::told_to_stop;
 #[cfg(windows)]
-use windows::{NO_SHELL, is_shell, why_file_not_run};
+use windows::{NO_SHELL, is_shell, shell_found, why_file_not_run};
 #[cfg(windows)]
 pub(crate) use windows::{Tree, line, program, start};
 
@@ -71,6 +72,21 @@ pub(crate) fn why_not_run(path: &Path) -> Option<&'static str> {
         Err(why) => Some(why),
         Ok(found) => why_file_not_run(path, &found),
     }
+}
+
+/// Why the file at `path` cannot be run by a line, when it cannot: as
+/// [`why_not_run`], and then because no `sh` is found. A state's command
+/// written as a line, a name a leaf file is found for, is run as `sh -c
+/// <file>` whatever the file's name, on every system (decision 0054, point
+/// 4): `sh` starts it, so `sh` must be found, even for a file Windows would
+/// run by itself.
+pub(crate) fn why_line_not_run(path: &Path) -> Option<&'static str> {
+    why_not_run(path).or_else(|| {
+        (!shell_found()).then_some(
+            "it cannot be run: a command written as a line is run by `sh`, and no `sh` is found \
+             on the PATH",
+        )
+    })
 }
 
 /// Why there is no file at `path`, when there is none: it is not there, or
