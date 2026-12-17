@@ -197,3 +197,91 @@ impl Drop for Temp {
         self.remove();
     }
 }
+
+/// The IDs of the records `journal` holds, in order.
+fn ids(journal: &Journal<Value>) -> Vec<String> {
+    journal.held().iter().map(|held| held.id.clone()).collect()
+}
+
+/// **`STOL-host`** / **`STOL-writer`**; finding 159, a line is written at
+/// the end of the whole lines a journal read. Another program shortens the
+/// file while a journal holds it, emptying it or cutting it to its first
+/// line, so the file ends before the lines the journal wrote. The next
+/// write fails and says why; it writes nothing, so no `NUL` byte fills
+/// the file up to where the journal's lines ended; the record is not held;
+/// and the file opens afterwards, holding what the other program left.
+#[test]
+fn stol_host_journal_shortened_by_another_program_writes_nothing() -> Result<(), Box<dyn Error>> {
+    for (name, lines_left) in [("emptied", 0), ("shortened", 1)] {
+        let temp = Temp::new(name);
+        let mut journal: Journal<Value> = Journal::open(&temp.0)?;
+        journal.save(Held::new("r1", "s", json!({}), 0), None)?;
+        journal.save(Held::new("r2", "s", json!({}), 0), None)?;
+        let whole = fs::read(&temp.0)?;
+        let left: Vec<u8> = whole
+            .split_inclusive(|byte| *byte == b'\n')
+            .take(lines_left)
+            .flatten()
+            .copied()
+            .collect();
+        // Another program's own handle on the file.
+        OpenOptions::new()
+            .write(true)
+            .open(&temp.0)?
+            .set_len(left.len() as u64)?;
+
+        let written = journal.save(Held::new("r3", "s", json!({}), 0), None);
+        let held = ids(&journal);
+        drop(journal);
+        let on_disk = fs::read(&temp.0)?;
+        let opened = Journal::<Value>::open(&temp.0).map(|journal| ids(&journal));
+
+        let Err(error) = written else {
+            return Err(format!("{name}: the write after the file was shortened succeeded").into());
+        };
+        assert!(!error.to_string().trim().is_empty(), "{name}: {error:?}");
+        assert!(!held.contains(&"r3".to_string()), "{name}: {held:?}");
+        assert!(!on_disk.contains(&0), "{name}: NUL bytes written");
+        assert_eq!(on_disk, left, "{name}");
+        let kept: Vec<String> = ["r1"]
+            .iter()
+            .take(lines_left)
+            .map(|id| id.to_string())
+            .collect();
+        assert_eq!(
+            opened.map_err(|error| error.to_string()),
+            Ok(kept),
+            "{name}"
+        );
+    }
+    Ok(())
+}
+
+/// **`STOL-host`**; finding 159. Another program adds bytes past the
+/// whole lines while a journal holds the file, a stray tail with no
+/// newline: the next write cuts it off first and is written where the
+/// whole lines end, so the file holds each line written and nothing of
+/// the tail, and opens again holding each record.
+#[test]
+fn stol_host_journal_longer_than_its_whole_lines_is_cut_before_the_next_line()
+-> Result<(), Box<dyn Error>> {
+    let temp = Temp::new("stray-tail");
+    let mut journal: Journal<Value> = Journal::open(&temp.0)?;
+    journal.save(Held::new("r1", "s", json!({}), 0), None)?;
+    let first = fs::read(&temp.0)?;
+    OpenOptions::new()
+        .append(true)
+        .open(&temp.0)?
+        .write_all(b"a stray tail, with no newline")?;
+
+    journal.save(Held::new("r2", "s", json!({}), 0), None)?;
+    drop(journal);
+    let on_disk = fs::read(&temp.0)?;
+    let opened = ids(&Journal::<Value>::open(&temp.0)?);
+
+    let mut second = serde_json::to_vec(&Wrote::Saved(&Held::new("r2", "s", json!({}), 0), None))?;
+    second.push(b'\n');
+    assert_eq!(on_disk, [first, second].concat());
+    assert_eq!(opened, ["r1", "r2"]);
+    Ok(())
+}
