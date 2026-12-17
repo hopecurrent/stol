@@ -312,7 +312,9 @@ fn read_weave(path: &Path) -> io::Result<(Weave, String)> {
 /// **`STOL-command`.** A command that would be run as a file, in that
 /// folder or at a path a list names, is looked for before the stol starts:
 /// one that is not there or cannot be run is refused, as
-/// `command::missing` says, and the stol does not start.
+/// `command::missing` says, and the stol does not start. With an `image`,
+/// a file in that folder is only looked for, since the image runs it, not
+/// this machine.
 ///
 /// # Errors
 ///
@@ -343,7 +345,8 @@ fn start_named(
     config.weave = Some(written);
     config.folder = path.parent().map(Path::to_path_buf);
     let folder = config.folder.clone().unwrap_or_default();
-    let missing = command::missing(&config.leaves, &parts.commands, &folder);
+    let inside = config.image.is_some();
+    let missing = command::missing(&config.leaves, &parts.commands, &folder, inside);
     if !missing.is_empty() {
         return Err(io::Error::other(format!(
             "weave {}: {}",

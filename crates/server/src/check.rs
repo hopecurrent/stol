@@ -79,8 +79,8 @@ pub(crate) fn print_said(out: &mut impl Write, shown: &str, faults: &[Fault], wa
 /// `stol check --host <threading>`: check the weave the threading names,
 /// found beside the threading as a host finds it ([`threading::beside`]), as
 /// [`check`] does, then each command the host's start would refuse it
-/// for ([`command::unfound`]), each said at its state's command key, code
-/// `missing-command`. A threading that does not parse, names no weave, or
+/// for (`command::unfound_as_run`), as the threading's `image` says where
+/// it runs, each said at its state's command key, code `missing-command`. A threading that does not parse, names no weave, or
 /// has an adapter that hears nothing, is a fault of the threading's own
 /// file; so is a name an adapter hears that no way out of the weave says,
 /// placed at the name, code `never-said` (`STOL-hears`). A threading with a
@@ -180,13 +180,14 @@ fn faults_of_threading(threading: &Path) -> Result<Found, (Option<String>, Strin
     // The weave is found beside the threading, as the host finds it.
     let document =
         Threading::from_json(&written).map(|document| threading::beside(document, threading));
-    let (weave, leaves, adapters) = match document {
+    let (weave, leaves, adapters, inside) = match document {
         Ok(Threading {
             weave: Some(weave),
             leaves,
             adapters,
+            image,
             ..
-        }) => (weave, leaves, adapters),
+        }) => (weave, leaves, adapters, image.is_some()),
         Ok(_) => {
             let message = "the threading names no weave: say which with \"weave\"".to_string();
             let fault = stol_tools::check::at(&written, &[], "no-weave", message);
@@ -225,7 +226,7 @@ fn faults_of_threading(threading: &Path) -> Result<Found, (Option<String>, Strin
             ));
         }
         let folder = Path::new(&weave).parent().unwrap_or(Path::new(""));
-        let missing = command::unfound(&leaves, &parts.commands, folder);
+        let missing = command::unfound_as_run(&leaves, &parts.commands, folder, inside);
         faults.extend(missing.into_iter().map(|missing| {
             let key = match missing.verb {
                 Verb::Run => "run",

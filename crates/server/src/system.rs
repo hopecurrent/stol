@@ -11,11 +11,14 @@
 //!   dropped, and left alone once it is `done`, having ended by itself;
 //! - why a file cannot be run, when it cannot (`why_not_run`), and the
 //!   command that starts a program with its arguments (`program`), each
-//!   argument reaching it as it is written;
+//!   argument reaching it as it is written; beside it, why there is no
+//!   file at a path at all (`why_not_there`), the same on every system, for
+//!   a file this machine does not run;
 //! - the command that runs a line (`line`): `sh -c <line>`, `sh` found on
 //!   the `PATH` on every system (point 4);
 //! - the wait until this program is asked to stop ([`told_to_stop`]).
 
+use std::fs::Metadata;
 use std::io;
 use std::path::Path;
 
@@ -46,14 +49,32 @@ compile_error!("no file of `system` is written for this system (decision 0054, p
 /// system (decision 0054, point 4).
 const SHELL: &str = "sh";
 
-/// Why the file at `path` cannot be run as a command, when it cannot: it
-/// is not there, it is not a file, or this system cannot run it.
-pub(crate) fn why_not_run(path: &Path) -> Option<&'static str> {
+/// The file at `path`, or why there is none: it is not there, or it is
+/// not a file.
+fn file_at(path: &Path) -> Result<Metadata, &'static str> {
     match std::fs::metadata(path) {
-        Err(_) => Some("there is no such file"),
-        Ok(found) if !found.is_file() => Some("it is not a file"),
+        Err(_) => Err("there is no such file"),
+        Ok(found) if !found.is_file() => Err("it is not a file"),
+        Ok(found) => Ok(found),
+    }
+}
+
+/// Why the file at `path` cannot be run as a command on this machine, when
+/// it cannot: it is not there, it is not a file, or this system cannot run
+/// it.
+pub(crate) fn why_not_run(path: &Path) -> Option<&'static str> {
+    match file_at(path) {
+        Err(why) => Some(why),
         Ok(found) => why_file_not_run(path, &found),
     }
+}
+
+/// Why there is no file at `path`, when there is none: it is not there, or
+/// it is not a file. The same on every system: it asks nothing of what
+/// this machine can run, for a file that is run elsewhere, as in a weave's
+/// image.
+pub(crate) fn why_not_there(path: &Path) -> Option<&'static str> {
+    file_at(path).err()
 }
 
 /// Whether `command` runs `sh`.

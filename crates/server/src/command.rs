@@ -7,12 +7,12 @@
 //! name, else the file `leaves/<line>` beside the weave, else the line
 //! itself, run with `sh -c`. A list is the program and each argument, and
 //! is never handed to a shell. A host started from a weave's file
-//! checks first that each command found as a file is there and can be run
-//! (`missing`): a name in no leaf and no folder is not run as a line, it
-//! refuses the start. The command is handed the record as JSON on
-//! its standard input, and how it ended goes back to `step` by its number,
-//! with what it printed ([`Ran`]): completed on status 0, failed on any other
-//! end.
+//! checks first that each command found as a file is there and, run on
+//! this machine, can be run here (`missing`): a name in no leaf and no
+//! folder is not run as a line, it refuses the start. The command is
+//! handed the record as JSON on its standard input, and how it ended goes
+//! back to `step` by its number, with what it printed ([`Ran`]): completed
+//! on status 0, failed on any other end.
 //!
 //! - It has a **time limit**, the leaf's `limit`, [`DEFAULT_LIMIT`] when
 //!   none is written. A command still running when its limit passes is
@@ -33,11 +33,15 @@
 //! <line>` or the list. A name found in the `leaves/` folder is named
 //! `leaves/<name>`, relative to the image's working directory, as on a
 //! Worker: the image holds the file. `missing` still looks in the folder
-//! beside the weave, which the image is built from. At the limit, or when
-//! the host stops, `docker kill <name>` is run before what the `docker`
-//! client started is killed, so no container is left running. A `docker`
-//! that cannot be found, or an image that cannot be run, is a command that
-//! failed.
+//! beside the weave, which the image is built from, and asks only that
+//! the file is there: whether this machine could run it is not asked,
+//! since this machine does not run it, and the image's build, not this
+//! folder, sets what its copy can be run by. A list whose first item is a
+//! path names a file in the image, which is not looked for here. At the
+//! limit, or when the host stops, `docker kill <name>` is run before what
+//! the `docker` client started is killed, so no container is left running.
+//! A `docker` that cannot be found, or an image that cannot be run, is a
+//! command that failed.
 //!
 //! **The variables a container is handed** (decision 0031, point 4). A
 //! container is handed none of the host's variables but those the
@@ -88,9 +92,15 @@ pub(crate) fn found(leaves: &Leaves, line: Line, folder: &Path, inside: bool) ->
 }
 
 /// **`STOL-command`.** Why each of `commands` cannot be run, one line for
-/// each, as [`unfound`] finds them: what a host's start refuses with.
-pub(crate) fn missing(leaves: &Leaves, commands: &[EngineCommand], folder: &Path) -> Vec<String> {
-    unfound(leaves, commands, folder)
+/// each, as [`unfound_as_run`] finds them, run `inside` an image or not:
+/// what a host's start refuses with.
+pub(crate) fn missing(
+    leaves: &Leaves,
+    commands: &[EngineCommand],
+    folder: &Path,
+    inside: bool,
+) -> Vec<String> {
+    unfound_as_run(leaves, commands, folder, inside)
         .iter()
         .map(ToString::to_string)
         .collect()
@@ -126,18 +136,40 @@ impl fmt::Display for Missing {
     }
 }
 
-/// **`STOL-command`.** Each of `commands` that cannot be run, found as
-/// `found` finds it, before any is started: what a
+/// **`STOL-command`.** Each of `commands` that cannot be run on this
+/// machine, as `unfound_as_run` finds them for a weave with no image.
+#[must_use]
+pub fn unfound(leaves: &Leaves, commands: &[EngineCommand], folder: &Path) -> Vec<Missing> {
+    unfound_as_run(leaves, commands, folder, false)
+}
+
+/// **`STOL-command`.** Each of `commands` that cannot be run where it
+/// will run, found as `found` finds it, before any is started: what a
 /// host's start and `stol check --host` both ask.
 ///
 /// A command that is a name, a line or a list's first item, and that the
 /// host names no command for, is the file `leaves/<name>` in `folder`:
 /// only that folder is looked in (decision 0017). A list whose first item
-/// is a path is that file. Either file that is not there, is not a file,
-/// or cannot be run is one [`Missing`] here. A command line the host runs
-/// with `sh -c`, its own or the state's, is not checked.
-#[must_use]
-pub fn unfound(leaves: &Leaves, commands: &[EngineCommand], folder: &Path) -> Vec<Missing> {
+/// is a path is that file. What is asked of the file depends on where the
+/// command runs:
+///
+/// - on this machine, with no image: a file that is not there, is not a
+///   file, or this system cannot run ([`system::why_not_run`]) is one
+///   [`Missing`] here;
+/// - `inside` the weave's image (decision 0029, points 1 and 2): the
+///   image is built from `folder`, so a leaf file that is not there or is
+///   not a file is one [`Missing`], and whether this machine could run it
+///   is not asked, on any system. A list's path names a file in the image,
+///   which this machine cannot look at, and is not checked.
+///
+/// A command line the host runs with `sh -c`, its own or the state's, is
+/// not checked.
+pub(crate) fn unfound_as_run(
+    leaves: &Leaves,
+    commands: &[EngineCommand],
+    folder: &Path,
+    inside: bool,
+) -> Vec<Missing> {
     commands
         .iter()
         .filter_map(|command| {
@@ -145,8 +177,12 @@ pub fn unfound(leaves: &Leaves, commands: &[EngineCommand], folder: &Path) -> Ve
                 Line::String(line) => (line.as_str(), false),
                 Line::List(list) => (list.first()?.as_str(), true),
             };
-            let path = file_of(leaves, name, list, folder)?;
-            let why = system::why_not_run(&path)?;
+            let path = file_of(leaves, name, list && !inside, folder)?;
+            let why = if inside {
+                system::why_not_there(&path)?
+            } else {
+                system::why_not_run(&path)?
+            };
             Some(Missing {
                 state: command.state.clone(),
                 verb: command.verb,
@@ -160,7 +196,8 @@ pub fn unfound(leaves: &Leaves, commands: &[EngineCommand], folder: &Path) -> Ve
 
 /// The file the command `name` is run as, when it is one: the file in the
 /// leaves folder for a name the host names no command for, or, for a
-/// list's first item that is a path, that path.
+/// list's first item that is a path, that path, when `list` says to look
+/// at one.
 fn file_of(leaves: &Leaves, name: &str, list: bool, folder: &Path) -> Option<PathBuf> {
     let looked = Cell::new(None);
     // The folder is asked only for a name the host names no command for.
