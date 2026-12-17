@@ -991,6 +991,7 @@ fn decision_0054_point_7_a_system_named_outside_the_seam_is_said() -> TestResult
 /// What only Unix means.
 #[cfg(unix)]
 mod unix {
+    use std::ffi::OsStr;
     use std::os::unix::fs::PermissionsExt;
 
     use serde_json::json;
@@ -1057,6 +1058,74 @@ mod unix {
             leaf.display()
         );
         assert!(said.contains(&why), "{said}");
+        Ok(())
+    }
+
+    /// The threading of the weave `weave` on a free port, with `image`
+    /// when one is given, written in `folder`: its path.
+    fn threading(
+        folder: &std::path::Path,
+        weave: &std::path::Path,
+        image: Option<&str>,
+    ) -> std::io::Result<std::path::PathBuf> {
+        let mut document = json!({ "weave": weave, "port": 0 });
+        if let Some(image) = image {
+            document["image"] = json!(image);
+        }
+        let path = folder.join("threading.json");
+        std::fs::write(&path, document.to_string())?;
+        Ok(path)
+    }
+
+    /// What `stol check --host <threading>` says: `Ok` when it finds no
+    /// fault, else what it printed.
+    fn checked(threading: &std::path::Path) -> Result<Result<(), String>, super::Failure> {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_stol"))
+            .args(["check", "--host"])
+            .arg(threading)
+            .output()?;
+        let said = String::from_utf8_lossy(&output.stdout).into_owned()
+            + &String::from_utf8_lossy(&output.stderr);
+        match output.status.code() {
+            Some(0) => Ok(Ok(())),
+            Some(1) => Ok(Err(said)),
+            _ => Err(format!("{}: {said}", output.status).into()),
+        }
+    }
+
+    /// **`STOL-command`**; decision 0029, points 1 and 2, as decision 0055
+    /// records it. On Unix a leaf file with no execute bit starts a stol
+    /// whose threading names an `image`, since the image's build sets the
+    /// mode of its copy and this machine does not run it; without an image
+    /// the same leaf refuses the start, as before. `stol check --host`
+    /// answers each as the start does. Both are the built binary, started
+    /// as a user starts it.
+    #[tokio::test]
+    async fn decision_0055_with_an_image_a_leaf_with_no_execute_bit_starts() -> TestResult {
+        let scratch = Scratch::new("image-no-bit")?;
+        std::fs::create_dir_all(scratch.at("leaves"))?;
+        let leaf = scratch.at("leaves").join("check");
+        std::fs::write(&leaf, "#!/bin/sh\nexit 0\n")?;
+        std::fs::set_permissions(&leaf, std::fs::Permissions::from_mode(0o644))?;
+        let weave = checker(&scratch.0, &json!("check"))?;
+        let why = format!(
+            "command \"check\": {}: it cannot be run: it is not executable",
+            leaf.display()
+        );
+
+        let inside = threading(&scratch.0, &weave, Some("stol-test:local"))?;
+        let with_image = super::refusal(&[OsStr::new("--host"), inside.as_os_str()], None).await?;
+        let checked_with_image = checked(&inside)?;
+        let bare = threading(&scratch.0, &weave, None)?;
+        let without = super::refusal(&[OsStr::new("--host"), bare.as_os_str()], None).await?;
+        let checked_without = checked(&bare)?;
+
+        assert_eq!(with_image, None);
+        assert_eq!(checked_with_image, Ok(()));
+        let said = without.ok_or("the binary started without an image")?;
+        assert!(said.contains(&why), "{said}");
+        let checked_without = checked_without.err().unwrap_or_default();
+        assert!(checked_without.contains(&why), "{checked_without}");
         Ok(())
     }
 
