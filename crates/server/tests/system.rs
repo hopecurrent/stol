@@ -416,6 +416,51 @@ async fn stol_command_the_binary_refuses_a_folder_where_a_leaf_file_is_looked_fo
     Ok(())
 }
 
+/// **`STOL-writer`.** A stol started with its records in `first`, in
+/// `scratch`, and, while it serves, a second started over `second`, as
+/// [`refusal`] starts it: `None` when the second started too, else what it
+/// said as it ended without starting. The first is then ended. Each
+/// system's part gives `second` as another path to `first`'s journal that
+/// only it can make.
+async fn second_stol_over(
+    scratch: &Scratch,
+    first: &Path,
+    second: &Path,
+) -> Result<Option<String>, Failure> {
+    let weave = scratch.at("weave.json");
+    std::fs::write(
+        &weave,
+        r#"{ "weavecode": 0.1, "start": "new", "state": { "new": { "move": [{ "go": "done" }] }, "done": {} } }"#,
+    )?;
+    let mut stol = tokio::process::Command::new(env!("CARGO_BIN_EXE_stol"))
+        .arg(&weave)
+        .args(["--port", "0", "--data"])
+        .arg(first)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    let stdout = stol.stdout.take().ok_or("the first stol has no stdout")?;
+    let mut lines = BufReader::new(stdout).lines();
+    while !lines
+        .next_line()
+        .await?
+        .ok_or("the first stol never listened")?
+        .contains(" listening on ")
+    {}
+    let args = [
+        weave.as_os_str(),
+        OsStr::new("--port"),
+        OsStr::new("0"),
+        OsStr::new("--data"),
+        second.as_os_str(),
+    ];
+    let said = refusal(&args, None).await;
+    stol.kill().await?;
+    said
+}
+
 /// The threading of the weave `weave` on a free port, with `image` when
 /// one is given, written in `folder`: its path.
 fn threading(folder: &Path, weave: &Path, image: Option<&str>) -> std::io::Result<PathBuf> {
@@ -1488,6 +1533,31 @@ mod unix {
         Ok(())
     }
 
+    /// **`STOL-writer`**; decision 0057, point 6. On Unix a second stol
+    /// given a symbolic link to the journal another stol keeps finds the
+    /// same lock, as the lock file is found from the journal's path with
+    /// its links resolved, and does not start; it names the file as it was
+    /// given. Written by reading, on a desk with no Unix: not yet run.
+    #[tokio::test]
+    async fn decision_0057_a_symbolic_link_to_the_journal_does_not_start_a_second_stol()
+    -> TestResult {
+        let scratch = Scratch::new("journal-symlink")?;
+        let data = scratch.at("kept.journal");
+        let link = scratch.at("linked.journal");
+        std::fs::write(&data, "")?;
+        std::os::unix::fs::symlink(&data, &link)?;
+
+        let said = super::second_stol_over(&scratch, &data, &link).await?;
+
+        let said = said.ok_or("a second stol started through a symbolic link to the journal")?;
+        let why = format!(
+            "stol: another stol is running with its records in {}",
+            link.display()
+        );
+        assert!(said.contains(&why), "{said}");
+        Ok(())
+    }
+
     /// **`STOL-host`**; decision 0054, point 2. On Unix the binary serves
     /// until it is told to stop, and a request to terminate is that: the
     /// future `main` waits on resolves when one arrives. The request is
@@ -1563,6 +1633,46 @@ mod windows {
             )]
         );
         let why = format!("command {BACKSLASHED:?}: {BACKSLASHED}: there is no such file");
+        assert!(said.contains(&why), "{said}");
+        Ok(())
+    }
+
+    /// **`STOL-writer`**; decision 0057, point 6. On Windows a symbolic
+    /// link needs a right an account is not given by default, so the
+    /// journal is reached by another path through a junction, the link
+    /// Windows makes to a folder with no such right: a second stol given
+    /// the journal through a junction to its folder finds the same lock, as
+    /// the lock file is found from the journal's path with its links
+    /// resolved, and does not start; it names the file as it was given.
+    #[tokio::test]
+    async fn decision_0057_the_journal_through_a_junction_does_not_start_a_second_stol()
+    -> TestResult {
+        let scratch = Scratch::new("journal-junction")?;
+        let kept = scratch.at("kept");
+        std::fs::create_dir_all(&kept)?;
+        let data = kept.join("kept.journal");
+        std::fs::write(&data, "")?;
+        let through = scratch.at("through");
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&through)
+            .arg(&kept)
+            .output()?;
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        let given = through.join("kept.journal");
+
+        let said = super::second_stol_over(&scratch, &data, &given).await?;
+
+        let said =
+            said.ok_or("a second stol started through a junction to the journal's folder")?;
+        let why = format!(
+            "stol: another stol is running with its records in {}",
+            given.display()
+        );
         assert!(said.contains(&why), "{said}");
         Ok(())
     }
