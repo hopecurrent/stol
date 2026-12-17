@@ -333,6 +333,7 @@ fn run_flag_gives_the_host_the_command_for_its_effect() {
 async fn main_is_told_to_stop_by_a_request_to_terminate() -> Result<(), Failure> {
     use nix::sys::signal::{Signal, kill};
     use nix::unistd::Pid;
+    use tokio::signal::unix::{SignalKind, signal};
 
     // Listening before anything is sent: a request to terminate that
     // nothing listens for ends the process.
