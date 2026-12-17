@@ -94,6 +94,15 @@ pub(super) fn why_file_not_run(_path: &Path, found: &Metadata) -> Option<&'stati
     (found.permissions().mode() & 0o111 == 0).then_some("it cannot be run: it is not executable")
 }
 
+/// Whether `sh` is found as a line's command finds it: in a folder of the
+/// `PATH`, or, with no `PATH`, where the system looks then, which holds
+/// one.
+pub(super) fn shell_found() -> bool {
+    std::env::var_os("PATH").is_none_or(|folders| {
+        std::env::split_paths(&folders).any(|folder| folder.join(SHELL).is_file())
+    })
+}
+
 /// The command that starts `program`, as it is, with `arguments`.
 pub(crate) fn program(program: &str, arguments: &[String]) -> Command {
     let mut command = Command::new(program);

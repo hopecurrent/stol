@@ -149,10 +149,15 @@ fn on_path(program: &str) -> bool {
     })
 }
 
+/// Whether `sh` is found on the `PATH`, as Windows finds it.
+pub(super) fn shell_found() -> bool {
+    on_path(SHELL)
+}
+
 /// Why the file at `path` cannot be run, when it cannot: a file whose name
 /// does not end as Windows runs is run by `sh`, which must be found.
 pub(super) fn why_file_not_run(path: &Path, _found: &Metadata) -> Option<&'static str> {
-    (!ends_as(path, &RUN_AS_THEY_ARE) && !on_path(SHELL)).then_some(
+    (!ends_as(path, &RUN_AS_THEY_ARE) && !shell_found()).then_some(
         "it cannot be run: Windows does not run a file with this ending, so it is run by `sh`, \
          and no `sh` is found on the PATH",
     )
