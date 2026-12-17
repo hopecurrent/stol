@@ -171,12 +171,12 @@ pub struct Journal<R> {
 /// locked file can be read while a stol runs, so what it said could not
 /// be read when it mattered.
 ///
-/// The journal is not locked, so any program can read it while a stol
-/// runs, on every system. A lock on the journal itself would keep every
-/// other program from reading it on a system whose locks bind every
-/// program, as Windows' do, and keep none on one whose locks bind only a
-/// program that asks for one, as Unix's do: the same stol would behave
-/// differently by system (decision 0057).
+/// The journal is not locked, so a program can read it while a stol runs,
+/// on every system, as the module says of Windows. A lock on the journal
+/// itself would keep every other program from reading it on a system
+/// whose locks bind every program, as Windows' do, and keep none on one
+/// whose locks bind only a program that asks for one, as Unix's do: the
+/// same stol would behave differently by system (decision 0057).
 #[derive(Debug)]
 struct Lock {
     /// The lock file, open and locked.

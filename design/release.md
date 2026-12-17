@@ -242,12 +242,15 @@ every system passed.
 and the zip were run on a Windows 11 desk with the workflow's commands;
 the runners, the release job reading the zip, and the check on
 `windows-latest` were not. The tests compile on Windows since plan item
-39.2. On the Windows 11 desk, 2026-12-17, every test target of
-`stol-server` passed but three: ten tests of `deploy.rs`, which need `jq`
-and fail without it (finding 164), and one test each in `journal.rs` and
-the journal's own tests, which read or open a journal file while a
-journal has it open, as the lock of plan item 38.3 now refuses; their
-tests change with it. The coverage floor on Windows was not measured.
+39.2. On the Windows 11 desk, 2026-12-17, after the third review of
+section 39, every test target of `stol-host` and `stol-server` passed but
+two: ten tests of `deploy.rs`, which need `jq` and fail without it
+(finding 164), and the journal's own tests, which build a journal by its
+fields and do not compile until they name the two the third review added
+(the journal's lock, and whether its file was shortened). The journal's
+file is not locked since decision 0057, so a test that reads it while a
+journal has it open passes. The coverage floor on Windows was not
+measured.
 Whether the check is green on `windows-latest` is known only when it runs
 there.
 

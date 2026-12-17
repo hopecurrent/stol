@@ -24,7 +24,7 @@ Windows it builds and drops what it promises.
    `cfg(windows)` or `target_os`, uses `std::os::` or `nix`, or names a signal. `cfg(target_arch
    = "wasm32")` in `stol-worker` is another matter and stays. Test code is not source here: the
    seam's own tests (`crates/server/tests/system.rs`) and the tests' one helper that makes a
-   program (`crates/host/tests/support/program.rs`) have a part for each system.
+   program (`crates/server/tests/support/program.rs`) have a part for each system.
 2. **The module is named for what the place needs.** It offers four things:
    - a command started so that everything it starts ends with it, ended at once when asked or
      when dropped, and left alone once it ended by itself;
@@ -34,8 +34,11 @@ Windows it builds and drops what it promises.
 3. **Each of the four is written for both systems, with one signature, and no body does
    nothing.** A system with neither file does not compile.
 4. **A line is run by `sh`, found on the `PATH`, on every system.** On Windows that is the `sh`
-   a person installed, Git's being the expected one. A stol that finds no `sh` says so when a
-   line is first run, as a command that could not be started.
+   a person installed, Git's being the expected one. When no `sh` is found, a line that names a
+   leaf file, the file `leaves/<line>` beside the weave, is refused at the start, and by `stol
+   check --host`, on every system, with no `image`: it is run as `sh -c <file>`, so it could not
+   be run (finding 166; amended 2026-12-17, after the third review). Any other line fails when
+   it is run, as a command that could not be started, and says in words that no `sh` is found.
 5. **A file can be run** on Unix when it has an execute bit, and is started as it is. On
    Windows it can be run when it is a file; one whose name ends as Windows runs (`.exe`, `.com`,
    `.cmd`, `.bat`) is started as it is, and any other is started with `sh`.
@@ -56,10 +59,19 @@ signals heard, its arguments passed as they are. What changed there, with the re
 
 - The journal is written at the end of its whole lines on every system, not opened to append,
   and a write's cut back that fails is made before any later write, which fails while it cannot
-  be (finding 159). A second stol over the same journal does not start: while a stol runs, it
-  holds a lock on a file beside the journal, the journal's name with `.lock` added, and the
-  journal itself is not locked, so any program can read it (plan item 38.3, decision 0057).
+  be (finding 159). A journal whose file another program shortened while the stol ran writes
+  nothing more, and each step that writes fails until the stol is started again. A second stol
+  over the same journal does not start: the journal holds a lock on a file beside it, the
+  journal's name with `.lock` added, and the journal itself is not locked, so a program can read
+  it (plan item 38.3, decision 0057).
 - A command that cannot start because no `sh` is found says so in words.
+- With no `sh` on the `PATH` and no `image`, a stol whose weave has a line that names a leaf
+  file does not start, and `stol check --host` refuses it (point 4, finding 166). Before, it
+  started, and the command failed when it ran. A stol run with `PATH=/opt/app/bin`, whose weave
+  has the line `check` and a file `leaves/check`, now does not start.
+- A line holding a `\` is a path or a command line, never a name, on every system and every
+  place, as `/` makes one (finding 167). On Unix a file in `leaves/` whose name holds a `\` is no
+  longer found for a line of that name: the line is run with `sh -c` as it is written.
 - With an `image`, the start and `stol check --host` ask only that a leaf file is there, and no
   longer whether it has an execute bit (decision 0055).
 
@@ -67,6 +79,14 @@ On Windows a stol starts, runs a line with `sh`, ends a command with all it star
 limit, and stops on Ctrl-C, Ctrl-Break, the console closing, logoff and shutdown. Each argument
 handed to `sh` is put in double quotes with every `\` and `"` escaped, as the MSYS runtime that
 Git's `sh` runs on reads them; a native program's arguments are passed by Rust's own rules.
+
+That quoting assumes the `sh` first on the `PATH` reads its command line as the MSYS or Cygwin
+runtime does, as Git's does. One that reads it by Microsoft's C runtime's rules, as
+busybox-w32's `sh.exe` does, reads `\\` as `\` only before a `"`, so each `\` elsewhere in an
+argument reaches it doubled. Two limits were measured with Git's `sh` in the third review
+(2026-12-17): a carriage return inside a line's script text is dropped by Git's bash; and each
+`\` and `"` in an argument is written as two characters, so an argument made of them alone fits
+in half the 32,767 characters of a Windows command line.
 
 ## Not decided here
 
