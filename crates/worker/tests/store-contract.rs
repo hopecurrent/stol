@@ -394,7 +394,7 @@ fn stol_exit_journal_keeps_numbers_across_a_reopen() -> TestResult {
     let mut files = Files(Vec::new());
     let path = files.next();
     let mut before = Journal::<Value>::open(&path)?;
-    numbers_are_kept_across_a_reopen(&mut before, |_| Ok(Journal::open(&path)?))
+    numbers_are_kept_across_a_reopen(&mut before, |_| Ok(Journal::open_unlocked(&path)?))
 }
 
 /// **`STOL-exit`.** The SQLite store opened again over the same database.
@@ -420,7 +420,7 @@ fn stol_gone_journal_keeps_it_gone_across_a_reopen() -> TestResult {
     let mut files = Files(Vec::new());
     let path = files.next();
     let mut before = Journal::<Value>::open(&path)?;
-    gone_is_kept_across_a_reopen(&mut before, |_| Ok(Journal::open(&path)?))
+    gone_is_kept_across_a_reopen(&mut before, |_| Ok(Journal::open_unlocked(&path)?))
 }
 
 /// **`STOL-gone`.** The SQLite store opened again over the same database.

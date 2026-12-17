@@ -16,6 +16,8 @@ fn by_hand(file: File, kept: MemoryStore<Value>) -> Journal<Value> {
         len: 0,
         kept,
         holding: None,
+        shortened: false,
+        _lock: None,
     }
 }
 
