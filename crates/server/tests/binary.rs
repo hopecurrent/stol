@@ -13,12 +13,12 @@ use std::error::Error;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use stol_host::AsItStands;
 use stol_server::http::RECORDS_PATH;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, Command};
 
 type TestResult = Result<(), Box<dyn Error + Send + Sync>>;
@@ -309,6 +309,58 @@ async fn listening(
     }
 }
 
+/// The start of what a stol says when another holds its journal's lock
+/// (`STOL-writer`, decision 0057).
+const ANOTHER_RUNS: &str = "stol: another stol is running with its records in ";
+
+/// The real binary run with `args`, as [`listening`] runs it, over a
+/// journal whose stol was just killed, and the address it says it listens
+/// on. The system lets a killed process's lock go a moment after the
+/// process has ended, later the busier the machine is: while the start is
+/// refused because another stol is running, and for nothing else, it is
+/// tried again, for a bounded time. Any other end fails at once, and so
+/// does that one when the time is up.
+async fn listening_after_a_kill(
+    args: &[&std::ffi::OsStr],
+) -> Result<(Child, String), Box<dyn Error + Send + Sync>> {
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        let mut process = Command::new(env!("CARGO_BIN_EXE_stol"))
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()?;
+        let stdout = process.stdout.take().ok_or("the process has no stdout")?;
+        let mut stderr = process.stderr.take().ok_or("the process has no stderr")?;
+        // Read all along, so a stol that serves never waits on its stderr.
+        let said = tokio::spawn(async move {
+            let mut said = String::new();
+            let _ = stderr.read_to_string(&mut said).await;
+            said
+        });
+        let mut lines = BufReader::new(stdout).lines();
+        while let Some(line) = lines.next_line().await? {
+            if let Some((_, url)) = line.split_once(" listening on ") {
+                return Ok((process, url.to_string()));
+            }
+        }
+        let status = process.wait().await?;
+        let said = said.await?;
+        // The refusal is the last thing it said, after what any start says
+        // first, as that no token is set.
+        let busy = said
+            .lines()
+            .rfind(|line| !line.trim().is_empty())
+            .is_some_and(|last| last.starts_with(ANOTHER_RUNS));
+        if status.success() || !busy || Instant::now() >= until {
+            return Err(format!("the stol did not start: {status}: {said}").into());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// **`STOL-restart`.** Decision 0053. A stol killed while a command ran,
 /// and started again over the same file, runs the command no second time
 /// and says it failed: the record takes its `failed` way out, its log says
@@ -352,7 +404,7 @@ async fn stol_restart_a_command_running_when_the_stol_was_killed_has_failed() ->
     }
     process.kill().await?;
 
-    let (_process, base) = listening(&args).await?;
+    let (_process, base) = listening_after_a_kill(&args).await?;
     let record = format!("{base}{RECORDS_PATH}/1");
     let mut held = serde_json::Value::Null;
     for _ in 0..400 {
@@ -477,10 +529,7 @@ async fn stol_writer_a_second_stol_over_one_file_does_not_start() -> TestResult 
         .map_err(|_| "the second stol started over the first's file")??;
     let stderr = String::from_utf8_lossy(&second.stderr);
     assert!(!second.status.success(), "{stderr}");
-    let why = format!(
-        "stol: another stol is running with its records in {}",
-        data.0.display()
-    );
+    let why = format!("{ANOTHER_RUNS}{}", data.0.display());
     assert!(stderr.contains(&why), "{stderr}");
 
     let posted = reqwest::Client::new()
@@ -490,7 +539,7 @@ async fn stol_writer_a_second_stol_over_one_file_does_not_start() -> TestResult 
         .await?;
     assert_eq!(posted.status().as_u16(), 201);
     first.kill().await?;
-    let (mut third, base) = listening(&args).await?;
+    let (mut third, base) = listening_after_a_kill(&args).await?;
     let held = reqwest::get(format!("{base}{RECORDS_PATH}")).await?;
     assert_eq!(held.status().as_u16(), 200);
     third.kill().await?;
@@ -616,7 +665,7 @@ async fn decision_0057_a_lock_file_left_behind_does_not_stop_a_start() -> TestRe
     one_done(&base).await?;
     first.kill().await?;
     let left = lock.is_file();
-    let (mut second, base) = listening(&args).await?;
+    let (mut second, base) = listening_after_a_kill(&args).await?;
     let held: Vec<AsItStands> = reqwest::get(format!("{base}{RECORDS_PATH}"))
         .await?
         .json()
@@ -655,10 +704,7 @@ async fn decision_0057_another_spelling_of_the_journal_does_not_start_a_second_s
 
     for (spelled, said) in spellings.iter().zip(said) {
         let said = said?;
-        let why = format!(
-            "stol: another stol is running with its records in {}",
-            spelled.display()
-        );
+        let why = format!("{ANOTHER_RUNS}{}", spelled.display());
         assert!(said.contains(&why), "{}: {said}", spelled.display());
     }
     served
