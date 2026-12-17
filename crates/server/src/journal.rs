@@ -193,6 +193,14 @@ impl Lock {
     /// file by a hard link do not: each has its own lock file, and the lock
     /// does not hold between them.
     ///
+    /// Where the system cannot resolve the path, as on some RAM disks and
+    /// network drives on Windows, the lock file is named from the path as
+    /// it is given. It is still in the journal's own folder, so every
+    /// spelling that differs only in the folders it passes through, a
+    /// link to a folder among them, finds the same lock file; a symbolic
+    /// link to the journal file itself does not, there. Refusing to start
+    /// there instead would refuse a journal that opens.
+    ///
     /// # Errors
     ///
     /// One of kind [`io::ErrorKind::ResourceBusy`] when another stol holds
@@ -207,7 +215,8 @@ impl Lock {
             .create(true)
             .truncate(false)
             .open(journal)?;
-        let mut name = OsString::from(fs::canonicalize(journal)?);
+        let mut name =
+            OsString::from(fs::canonicalize(journal).unwrap_or_else(|_| journal.to_path_buf()));
         name.push(".lock");
         let path = PathBuf::from(name);
         let named = |error: io::Error| {
