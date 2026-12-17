@@ -116,13 +116,17 @@ jobs:
         run: |
           asset="stol-$TAG-${{ matrix.target }}.${{ matrix.archive }}"
           case "${{ matrix.archive }}" in
-            tar.gz) tar=tar ;;
+            tar.gz)
+              tar -czf "$asset" -C "target/${{ matrix.target }}/release" "${{ matrix.program }}"
+              ;;
             # Windows' own tar, libarchive's, which writes a zip from the
             # name's ending; Git's tar, first on bash's PATH, writes none.
-            zip) tar="$SYSTEMROOT/System32/tar.exe" ;;
+            zip)
+              tar="$SYSTEMROOT/System32/tar.exe"
+              "$tar" -a -cf "$asset" -C "target/${{ matrix.target }}/release" "${{ matrix.program }}"
+              "$tar" -tvf "$asset"
+              ;;
           esac
-          "$tar" -a -cf "$asset" -C "target/${{ matrix.target }}/release" "${{ matrix.program }}"
-          "$tar" -tvf "$asset"
           echo "ASSET=$asset" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
