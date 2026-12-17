@@ -5,6 +5,7 @@
 use std::fs::Metadata;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::process::Output;
 
 use nix::sys::signal::{Signal, killpg};
@@ -12,14 +13,25 @@ use nix::unistd::Pid;
 use tokio::process::{ChildStdin, Command};
 use tokio::signal::unix::{SignalKind, signal};
 
+use super::{SHELL, not_started, runs_shell};
+
+/// What a command that runs a line says when no `sh` is found.
+pub(super) const NO_SHELL: &str = "no `sh` is found on the PATH, and a line is run by `sh`";
+
 /// Start `command` so that everything it starts ends with it: it leads a
-/// process group of its own, which its [`Tree`] kills.
+/// process group of its own, which its [`Tree`] kills, and it is killed
+/// itself when its [`Child`] is dropped.
 ///
 /// A command run by `sh -c` starts processes of its own, and killing the
 /// shell alone leaves them running. They are all in the shell's group, so
 /// the group is what is killed.
 pub(crate) fn start(mut command: Command) -> io::Result<(Child, Tree)> {
-    let child = command.process_group(0).spawn()?;
+    let shell = runs_shell(&command);
+    let child = command
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| not_started(shell, error))?;
     let tree = Tree::led_by(child.id());
     Ok((Child(child), tree))
 }
@@ -68,14 +80,24 @@ impl Drop for Tree {
     }
 }
 
-/// Whether the file `file` can be run: it has an execute bit.
-pub(crate) fn can_run(file: &Metadata) -> bool {
-    file.permissions().mode() & 0o111 != 0
+/// Why the file `found` at `_path` cannot be run, when it cannot: it has
+/// no execute bit.
+pub(super) fn why_file_not_run(_path: &Path, found: &Metadata) -> Option<&'static str> {
+    (found.permissions().mode() & 0o111 == 0).then_some("it cannot be run: it is not executable")
 }
 
-/// How the program `program` is started: as it is, with no argument yet.
-pub(crate) fn started(program: &str) -> Command {
-    Command::new(program)
+/// The command that starts `program`, as it is, with `arguments`.
+pub(crate) fn program(program: &str, arguments: &[String]) -> Command {
+    let mut command = Command::new(program);
+    command.args(arguments);
+    command
+}
+
+/// The command that runs `line`: `sh -c <line>`.
+pub(crate) fn line(line: &str) -> Command {
+    let mut command = Command::new(SHELL);
+    command.arg("-c").arg(line);
+    command
 }
 
 /// Resolves when the process is told to stop: an interrupt, as Ctrl-C

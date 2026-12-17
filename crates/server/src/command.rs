@@ -146,7 +146,7 @@ pub fn unfound(leaves: &Leaves, commands: &[EngineCommand], folder: &Path) -> Ve
                 Line::List(list) => (list.first()?.as_str(), true),
             };
             let path = file_of(leaves, name, list, folder)?;
-            let why = unrunnable(&path)?;
+            let why = system::why_not_run(&path)?;
             Some(Missing {
                 state: command.state.clone(),
                 verb: command.verb,
@@ -170,18 +170,8 @@ fn file_of(leaves: &Leaves, name: &str, list: bool, folder: &Path) -> Option<Pat
     });
     looked.take().or_else(|| {
         let hosts = leaves.of(name).is_some_and(|given| given.command.is_some());
-        (list && !hosts && name.contains('/')).then(|| PathBuf::from(name))
+        (list && !hosts && name.contains(std::path::is_separator)).then(|| PathBuf::from(name))
     })
-}
-
-/// Why the file at `path` cannot be run as a command, when it cannot.
-fn unrunnable(path: &Path) -> Option<&'static str> {
-    match std::fs::metadata(path) {
-        Err(_) => Some("there is no such file"),
-        Ok(found) if !found.is_file() => Some("it is not a file"),
-        Ok(found) if !system::can_run(&found) => Some("it cannot be run: it is not executable"),
-        Ok(_) => None,
-    }
 }
 
 /// Read one `<effect>=<command>`, as the `--run` flag gives it: the effect's
@@ -289,8 +279,8 @@ impl Ran {
     }
 
     /// How it ended, as plain things every host reads: an exit with a code
-    /// is that status, one with none (a signal) is said in the status's
-    /// own words, and a command with no exit was not waited for, and why.
+    /// is that status, one with none, as when it was killed, is said in
+    /// the status's own words, and a command with no exit was not waited for, and why.
     #[must_use]
     pub fn ran(self) -> host::Ran {
         let end = match self.exit {
@@ -319,7 +309,7 @@ impl Ran {
 }
 
 /// `status` as an [`Exit`]: its code, or `words` for a command that ended
-/// some other way, as by a signal.
+/// some other way, as when it was killed.
 fn exit_of(status: ExitStatus, words: &str) -> Exit<'_> {
     status.code().map_or(Exit::Otherwise(words), Exit::Status)
 }
@@ -345,9 +335,7 @@ pub async fn run_list(list: &[String], limit: Duration, stdin: Vec<u8>) -> Ran {
     let Some((program, arguments)) = list.split_first() else {
         return Ran::none(command_not_started("the list names no program"));
     };
-    let mut command = system::started(program);
-    command.args(arguments);
-    run_command(command, limit, stdin, None).await
+    run_command(system::program(program, arguments), limit, stdin, None).await
 }
 
 /// **Decision 0029, points 1 and 2.** A new container of the weave's
@@ -420,8 +408,7 @@ async fn run_command(
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .stderr(Stdio::piped());
     let (mut child, tree) = match system::start(command) {
         Ok(started) => started,
         Err(error) => return Ran::none(command_not_started(&error.to_string())),

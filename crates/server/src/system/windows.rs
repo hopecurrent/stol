@@ -1,7 +1,9 @@
 //! The seam of decision 0054 on Windows: a command is started in a job
-//! object of its own, a file is run when it is a file, by `sh` unless its
-//! name ends as Windows runs, and the program stops at Ctrl-C or
-//! Ctrl-Break.
+//! object of its own, with no console shared with this program; a file is
+//! run by itself when its name ends as Windows runs, and by `sh` when it
+//! does not; every argument reaches the program as it is written; and this
+//! program stops at Ctrl-C, Ctrl-Break, or the console closing, the user
+//! logging off or the system shutting down.
 //!
 //! The job object comes from `process-wrap`, since this workspace forbids
 //! `unsafe` and Windows' own calls need it (decision 0054, point 6). The
@@ -15,27 +17,51 @@ use std::io;
 use std::path::Path;
 use std::process::Output;
 
-use process_wrap::tokio::{ChildWrapper, CommandWrap, JobObject, JobObjectChild, JobObjectHandle};
+use process_wrap::tokio::{
+    ChildWrapper, CommandWrap, CreationFlags, JobObject, JobObjectChild, JobObjectHandle,
+};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{ChildStdin, Command};
+use tokio::signal::windows;
 
-use super::SHELL;
+use super::{SHELL, not_started, runs_shell};
+
+/// What a command that runs a line says when no `sh` is found.
+pub(super) const NO_SHELL: &str = "no `sh` is found on the PATH, and a line is run by `sh`: \
+     Git for Windows has one in its `usr\\bin` folder";
+
+/// `CREATE_NO_WINDOW`: the command is given a console of its own, with no
+/// window, so Ctrl-C and Ctrl-Break typed in this program's console do not
+/// reach it. The host ends it, as a process group does on Unix.
+const NO_SHARED_CONSOLE: u32 = 0x0800_0000;
 
 /// The endings of a file's name that Windows runs as it is; any other file
 /// is run by `sh` (decision 0054, point 5).
-const RUN_AS_THEY_ARE: [&str; 3] = ["exe", "cmd", "bat"];
+const RUN_AS_THEY_ARE: [&str; 4] = ["exe", "com", "cmd", "bat"];
+
+/// The endings of a batch file's name, which Windows runs with `cmd.exe`:
+/// Rust's own quoting for `cmd.exe` passes its arguments.
+const BATCH: [&str; 2] = ["cmd", "bat"];
 
 /// Start `command` so that everything it starts ends with it: it is the
-/// first process of a job object of its own, which its [`Tree`] ends.
-/// What it starts is in the job too.
-pub(crate) fn start(command: Command) -> io::Result<(Child, Tree)> {
-    let child = CommandWrap::from(command).wrap(JobObject).spawn()?;
+/// first process of a job object of its own, which its [`Tree`] ends, and
+/// it is killed itself when its [`Child`] is dropped. What it starts is in
+/// the job too.
+pub(crate) fn start(mut command: Command) -> io::Result<(Child, Tree)> {
+    let shell = runs_shell(&command);
+    command.kill_on_drop(true);
+    let child = CommandWrap::from(command)
+        .wrap(CreationFlags(NO_SHARED_CONSOLE))
+        .wrap(JobObject)
+        .spawn()
+        .map_err(|error| not_started(shell, error))?;
     let job = (child.as_ref() as &dyn Any)
         .downcast_ref::<JobObjectChild>()
         .map(|started| started.job_handle().clone());
     match job {
         Some(job) => Ok((Child(child), Tree(Some(job)))),
-        // Dropped, the command is killed: it is started with kill on drop.
+        // Dropped here, the command is killed: it is started with kill on
+        // drop, and it is in no job that could hold anything else.
         None => Err(io::Error::other(
             "the command was not started in a job object",
         )),
@@ -104,51 +130,120 @@ impl Drop for Tree {
     }
 }
 
-/// Whether the file `file` can be run: on Windows, any file can be, by
-/// itself or by `sh` (decision 0054, point 5).
-pub(crate) fn can_run(file: &Metadata) -> bool {
-    file.is_file()
+/// Whether the name of the file at `path` ends as one of `endings`, in
+/// any case.
+fn ends_as(path: &Path, endings: &[&str]) -> bool {
+    path.extension()
+        .and_then(|ending| ending.to_str())
+        .is_some_and(|ending| endings.iter().any(|one| ending.eq_ignore_ascii_case(one)))
 }
 
-/// How the program `program` is started, with no argument yet: a file whose
-/// name ends as Windows runs, or a program found on the `PATH`, as it is;
-/// any other file by `sh`, as `sh <file>`.
-pub(crate) fn started(program: &str) -> Command {
+/// Whether `program` is found in a folder of the `PATH`, as Windows finds
+/// a program named with no ending.
+fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|folders| {
+        std::env::split_paths(&folders)
+            .any(|folder| folder.join(program).with_extension("exe").is_file())
+    })
+}
+
+/// Why the file at `path` cannot be run, when it cannot: a file whose name
+/// does not end as Windows runs is run by `sh`, which must be found.
+pub(super) fn why_file_not_run(path: &Path, _found: &Metadata) -> Option<&'static str> {
+    (!ends_as(path, &RUN_AS_THEY_ARE) && !on_path(SHELL))
+        .then_some("it cannot be run: it is run by `sh`, and no `sh` is found on the PATH")
+}
+
+/// `argument` quoted as a program built with Microsoft's C runtime reads
+/// its command line, and as Git's `sh` reads it too: always in double
+/// quotes, a double quote and the backslashes before one escaped. Rust
+/// quotes only an argument with a space, a tab or nothing in it, and `sh`
+/// then reads quotes, `*` and `?` in an unquoted one as its own.
+fn quoted(argument: &str) -> String {
+    let mut quoted = String::with_capacity(argument.len() + 2);
+    quoted.push('"');
+    let mut backslashes = 0;
+    for character in argument.chars() {
+        if character == '\\' {
+            backslashes += 1;
+            continue;
+        }
+        let escaped = if character == '"' {
+            2 * backslashes + 1
+        } else {
+            backslashes
+        };
+        quoted.extend(std::iter::repeat_n('\\', escaped));
+        quoted.push(character);
+        backslashes = 0;
+    }
+    quoted.extend(std::iter::repeat_n('\\', 2 * backslashes));
+    quoted.push('"');
+    quoted
+}
+
+/// `program` started with `arguments`, each one [`quoted`].
+fn with_quoted(program: &str, arguments: &[&str]) -> Command {
+    let mut command = Command::new(program);
+    for argument in arguments {
+        command.raw_arg(quoted(argument));
+    }
+    command
+}
+
+/// The command that starts `program` with `arguments`, each one reaching
+/// it as it is written: a file whose name ends as a batch file's, by
+/// `cmd.exe`, as Rust quotes for it; one that ends as another Windows runs,
+/// or a program found on the `PATH`, as it is; any other file by `sh`, as
+/// `sh <file> <arguments>`.
+pub(crate) fn program(program: &str, arguments: &[String]) -> Command {
     let path = Path::new(program);
-    let runs_itself = path
-        .extension()
-        .and_then(|ending| ending.to_str())
-        .is_some_and(|ending| {
-            RUN_AS_THEY_ARE
-                .iter()
-                .any(|runs| ending.eq_ignore_ascii_case(runs))
-        });
-    if path.is_file() && !runs_itself {
-        let mut command = Command::new(SHELL);
-        command.arg(program);
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    if ends_as(path, &BATCH) {
+        let mut command = Command::new(program);
+        command.args(arguments);
         command
+    } else if path.is_file() && !ends_as(path, &RUN_AS_THEY_ARE) {
+        with_quoted(SHELL, &[&[program], arguments.as_slice()].concat())
     } else {
-        Command::new(program)
+        with_quoted(program, &arguments)
     }
 }
 
-/// Resolves when the process is told to stop: Ctrl-C or Ctrl-Break.
-///
-/// A command the host runs shares the host's console, so either key reaches
-/// it too. The host stops when this resolves, and a host that stops kills
-/// what it was running.
-pub async fn told_to_stop() {
-    let broken = async {
-        match tokio::signal::windows::ctrl_break() {
-            Ok(mut ctrl_break) => {
-                ctrl_break.recv().await;
+/// The command that runs `line`: `sh -c <line>`.
+pub(crate) fn line(line: &str) -> Command {
+    with_quoted(SHELL, &["-c", line])
+}
+
+/// Resolves when one of `listen`'s events arrives; never, when it cannot
+/// be listened for.
+macro_rules! heard {
+    ($listen:expr) => {
+        async {
+            match $listen {
+                Ok(mut event) => {
+                    event.recv().await;
+                }
+                Err(_) => std::future::pending::<()>().await,
             }
-            // With no way to hear it, only Ctrl-C stops the host.
-            Err(_) => std::future::pending().await,
         }
     };
+}
+
+/// Resolves when the process is told to stop: Ctrl-C or Ctrl-Break, or
+/// its console closing, the user logging off or the system shutting down,
+/// the counterparts of a request to terminate.
+///
+/// A command the host runs has a console of its own, so none of these
+/// reaches it from this program's console. The host stops when this
+/// resolves, and a host that stops kills what it was running. Windows ends
+/// this program a few seconds after the last three, which is time enough.
+pub async fn told_to_stop() {
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
-        () = broken => {}
+        () = heard!(windows::ctrl_break()) => {}
+        () = heard!(windows::ctrl_close()) => {}
+        () = heard!(windows::ctrl_logoff()) => {}
+        () = heard!(windows::ctrl_shutdown()) => {}
     }
 }
