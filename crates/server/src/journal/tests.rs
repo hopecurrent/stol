@@ -113,14 +113,72 @@ fn stol_arrival_journal_writes_nothing_for_nothing_held() -> Result<(), Box<dyn 
     let mut journal: Journal<Value> = Journal::open(&path)?;
     journal.hold();
     journal.write_held(None)?;
-    let empty = fs::read(&path)?;
+    // Its length, which a journal's lock does not keep from being read.
+    let empty = fs::metadata(&path)?.len();
     journal.write_held(Some(("e-1", "1")))?;
+    // One journal has the file at a time (`STOL-writer`).
+    drop(journal);
     let one = fs::read_to_string(&path)?;
     let opened: Journal<Value> = Journal::open(&path)?;
+    let sent = opened.sent("e-1")?;
+    drop(opened);
     fs::remove_file(&path)?;
 
-    assert!(empty.is_empty());
+    assert_eq!(empty, 0);
     assert_eq!(one, "{\"Step\":[{\"Sent\":[\"e-1\",\"1\"]}]}\n");
-    assert_eq!(opened.sent("e-1")?.as_deref(), Some("1"));
+    assert_eq!(sent.as_deref(), Some("1"));
+    Ok(())
+}
+
+/// **`STOL-host`.** A write that failed, and whose cut back failed too,
+/// leaves no file that will not open. Here the failed write's bytes are a
+/// whole line, longer than the next, as when they reached the disk and the
+/// flush did not: the file is written past its whole lines, and the
+/// journal's handle is read-only, so its write fails and so does its cut.
+/// While the cut cannot be made, a later write fails and writes nothing.
+/// Once it can, the next write cuts the failed one off first and is
+/// written where it was: the file opens again, holding what was written,
+/// and not the failed write's record.
+#[test]
+fn stol_host_journal_whose_cut_failed_writes_nothing_until_it_is_cut() -> Result<(), Box<dyn Error>>
+{
+    let path = std::env::temp_dir().join(format!(
+        "stol-journal-{}-cut-failed.jsonl",
+        std::process::id()
+    ));
+    let _ = fs::remove_file(&path);
+    let mut journal: Journal<Value> = Journal::open(&path)?;
+    journal.save(Held::new("r1", "s", json!({}), 0), None)?;
+    let whole = fs::read(&path).ok();
+    // A read-only handle in its place, which also lets go of the file.
+    journal.file = File::open(&path)?;
+    let ghost = Held::new("ghost", "s", json!({ "pad": "x".repeat(200) }), 0);
+    let mut left = serde_json::to_vec(&Wrote::Saved(&ghost, None))?;
+    left.push(b'\n');
+    OpenOptions::new()
+        .append(true)
+        .open(&path)?
+        .write_all(&left)?;
+
+    let failed = journal.save(Held::new("r2", "s", json!({}), 0), None);
+    let again = journal.save(Held::new("r2", "s", json!({}), 0), None);
+    let held_then: Vec<String> = journal.held().iter().map(|held| held.id.clone()).collect();
+    journal.file = OpenOptions::new().read(true).write(true).open(&path)?;
+    let written = journal.save(Held::new("r2", "s", json!({}), 0), None);
+    drop(journal);
+    let opened: io::Result<Journal<Value>> = Journal::open(&path);
+    let held_now: Option<Vec<String>> = opened
+        .as_ref()
+        .ok()
+        .map(|journal| journal.held().iter().map(|held| held.id.clone()).collect());
+    drop(opened);
+    fs::remove_file(&path)?;
+
+    assert!(whole.is_some());
+    assert!(failed.is_err());
+    assert!(again.is_err());
+    assert_eq!(held_then, ["r1"]);
+    assert!(written.is_ok(), "{written:?}");
+    assert_eq!(held_now, Some(vec!["r1".to_string(), "r2".to_string()]));
     Ok(())
 }
