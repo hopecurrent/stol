@@ -12,6 +12,9 @@ the steps." Rewritten late the same day for the first release candidate,
   0049, and "From `v0.1.0-rc.2`" below, written 2026-12-14. What is above
   that section is as written for the first candidate.
 - The draft notes of the release itself: `design/releases/v0.1.0.md`.
+- From the release after `v0.1.0-rc.2` a release also carries a program
+  for Windows, and the check runs on Windows: decision 0054, point 8, and
+  "Windows" below, written 2026-12-17.
 
 ## What the owner has said
 
@@ -189,8 +192,57 @@ and checks against that, is told when an asset was replaced.
 **What it does not do.** Nothing is signed and no list of what a build
 contains is written: `git-code-signed-release` and `git-sbom`, in the
 table below, now have something to bind, and are not met. No image is
-published. macOS on x86_64 and Windows are not built. `scripts/release`
-is still not written.
+published. macOS on x86_64 is not built. `scripts/release` is still not
+written.
+
+## Windows
+
+Written 2026-12-17, for plan item 39.3 (decision 0054, point 8). It adds
+to "From `v0.1.0-rc.2`" above; what is not said here is as written there.
+
+**The asset.** The release workflow builds a fourth target, on GitHub's
+`windows-2025`, with the same `cargo build` and the same checks of what
+it built (`stol --version` ends in the commit, `stol check` passes the
+dev example):
+
+| asset | built on |
+|---|---|
+| `stol-<tag>-x86_64-pc-windows-msvc.zip` | GitHub's `windows-2025` |
+
+It holds one file, `stol.exe`. Each asset is the target's program alone
+in the archive its system opens with nothing installed: a tar.gz on
+Linux and macOS, a zip on Windows. Every step runs in `bash`, Git's on
+Windows; the zip is written by Windows' own `tar` (libarchive's, in
+`System32`), as Git's `tar` writes no zip. `SHA256SUMS` is written as
+before, by `sha256sum` on Linux, over every asset: its Windows line is
+`<sha-256>  stol-<tag>-x86_64-pc-windows-msvc.zip`, like the others.
+
+**Fetching it on Windows**, in Git Bash, as above with the Windows name:
+
+```sh
+gh release download <tag> --repo hopecurrent/stol --pattern 'stol-<tag>-x86_64-pc-windows-msvc.zip' --pattern SHA256SUMS --dir stol-release
+(cd stol-release && sha256sum --check --ignore-missing SHA256SUMS && unzip stol-*.zip && ./stol.exe --version)
+```
+
+stol runs a command's line with `sh` from the `PATH` on every system
+(decision 0054, point 4): on Windows a stol that runs a line needs an
+`sh`, Git's being the expected one.
+
+**The check.** `.github/workflows/check.yml` runs `./check` on
+`ubuntu-latest` and on `windows-latest`, a matrix over the system. Linux
+runs every part. Windows runs the parts whose answer depends on the
+system, `./check clippy doc test`: formatting and the WebAssembly builds
+are the same on every system and run once. The coverage floor is held on
+each system over the code compiled there, since the files a system alone
+compiles (`crates/server/src/system`) are measured only on it. The status
+`main` requires is still named `check`: one job that passes only when
+every system passed.
+
+**Not proven until it runs on GitHub.** The Windows build, its checks
+and the zip were run on a Windows 11 desk with the workflow's commands;
+the runners, the release job reading the zip, and the check on
+`windows-latest` were not. The check on Windows is red until the tests
+compile there (plan item 39.2).
 
 ## After the tag
 

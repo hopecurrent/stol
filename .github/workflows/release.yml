@@ -1,5 +1,8 @@
 # Builds the `stol` binary for a release tag and attaches it to the tag's
 # GitHub release, with one SHA256SUMS over every asset (design/release.md).
+# Each asset is the target's program, alone in the archive its system
+# opens with nothing installed: a tar.gz on Linux and macOS, a zip on
+# Windows.
 #
 #   a tag `v*` is pushed          build, then attach to that tag's release
 #   run by hand, with `tag`       the same, for a tag that already exists:
@@ -50,10 +53,25 @@ jobs:
           # on any Linux of its architecture, in any image.
           - target: x86_64-unknown-linux-musl
             runner: ubuntu-24.04
+            program: stol
+            archive: tar.gz
           - target: aarch64-unknown-linux-musl
             runner: ubuntu-24.04-arm
+            program: stol
+            archive: tar.gz
           - target: aarch64-apple-darwin
             runner: macos-15
+            program: stol
+            archive: tar.gz
+          # Decision 0054, point 8.
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2025
+            program: stol.exe
+            archive: zip
+    defaults:
+      run:
+        # Git's bash on Windows, so every step is the same on every system.
+        shell: bash
     steps:
       - name: The tag is a release tag
         if: github.event_name != 'pull_request'
@@ -79,7 +97,7 @@ jobs:
         run: cargo build --release --locked --bin stol --target "${{ matrix.target }}"
       - name: The binary says its build, and a Linux one is static
         run: |
-          binary="target/${{ matrix.target }}/release/stol"
+          binary="target/${{ matrix.target }}/release/${{ matrix.program }}"
           said="$("$binary" --version)"
           echo "$said"
           commit="$(printf '%s' "$STOL_COMMIT" | cut -c1-12)"
@@ -96,8 +114,15 @@ jobs:
           esac
       - name: Pack
         run: |
-          asset="stol-$TAG-${{ matrix.target }}.tar.gz"
-          tar -czf "$asset" -C "target/${{ matrix.target }}/release" stol
+          asset="stol-$TAG-${{ matrix.target }}.${{ matrix.archive }}"
+          case "${{ matrix.archive }}" in
+            tar.gz) tar=tar ;;
+            # Windows' own tar, libarchive's, which writes a zip from the
+            # name's ending; Git's tar, first on bash's PATH, writes none.
+            zip) tar="$SYSTEMROOT/System32/tar.exe" ;;
+          esac
+          "$tar" -a -cf "$asset" -C "target/${{ matrix.target }}/release" "${{ matrix.program }}"
+          "$tar" -tvf "$asset"
           echo "ASSET=$asset" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
@@ -125,7 +150,7 @@ jobs:
       - name: One SHA256SUMS over every asset
         working-directory: dist
         run: |
-          sha256sum stol-*.tar.gz > SHA256SUMS
+          sha256sum stol-* > SHA256SUMS
           cat SHA256SUMS
       - name: The release is there, made from its notes when it is not
         env:
@@ -147,4 +172,4 @@ jobs:
       - name: Attach
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber dist/stol-*.tar.gz dist/SHA256SUMS
+        run: gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber dist/stol-* dist/SHA256SUMS
