@@ -17,9 +17,9 @@
 //! means, a file with no execute bit, a name that ends as Windows runs, a
 //! request to terminate sent to this very process, is in that system's
 //! part at the end, the one place in the tests besides
-//! `crates/host/tests/support/program.rs` that names a system.
+//! `crates/server/tests/support/program.rs` that names a system.
 
-#[path = "../../host/tests/support/program.rs"]
+#[path = "support/program.rs"]
 mod program;
 
 use std::error::Error;
@@ -96,21 +96,31 @@ fn checking(line: Line) -> EngineCommand {
 /// and one that process started, are gone too. The command here ends at
 /// once and leaves a grandchild holding its stdout, so it is the
 /// grandchild the host is waiting for when the limit passes.
+///
+/// The limit leaves time for a slow machine to start the three and to ask,
+/// with one `sh`, which are running before it passes; that they were seen
+/// before it is asserted, not hoped for. The sleep runs far past the limit
+/// and past the wait for its end, so it is gone only because it was ended.
 #[tokio::test]
 async fn stol_exit_limit_kills_what_the_command_started() -> TestResult {
+    const LIMIT: Duration = Duration::from_secs(3);
     let scratch = Scratch::new("limit")?;
     let ids = program::word(scratch.at("ids"));
     // The shell starts a second shell in the background, which starts a
     // sleep and waits for it. Each writes its process ID.
     let line = format!(
-        "sh -c 'echo $$ >>\"$1\"; sleep 30 & echo $! >>\"$1\"; wait' sh {ids} & echo $$ >>{ids}"
+        "sh -c 'echo $$ >>\"$1\"; sleep 60 & echo $! >>\"$1\"; wait' sh {ids} & echo $$ >>{ids}"
     );
 
-    let running = tokio::spawn(async move { ran(&line, Duration::from_millis(400)).await.said() });
+    let began = Instant::now();
+    let running = tokio::spawn(async move { ran(&line, LIMIT).await.said() });
     let started = written(&scratch.at("ids"), 3).await;
+    let living = program::living(&started);
+    let seen = began.elapsed();
     assert_eq!(started.len(), 3, "{started:?}");
     // The child and the grandchild are running before the limit passes.
-    assert!(started.iter().filter(|id| program::alive(id)).count() >= 2);
+    assert!(seen < LIMIT, "seen only after the limit: {seen:?}");
+    assert!(living.len() >= 2, "{living:?} of {started:?}");
 
     let reason = running.await?;
 
@@ -458,7 +468,7 @@ async fn asked_of_a_closed_port(scratch: &Scratch) -> Result<(u16, String, Durat
 fn may_name_a_system(file: &str) -> bool {
     file == "crates/server/src/system.rs"
         || file.starts_with("crates/server/src/system/")
-        || file == "crates/host/tests/support/program.rs"
+        || file == "crates/server/tests/support/program.rs"
         || file == "crates/server/tests/system.rs"
 }
 
@@ -914,7 +924,7 @@ fn decision_0054_point_7_a_system_named_outside_the_seam_is_said() -> TestResult
         "#[cfg(windows)]\nmod windows {}\n",
     )?;
     write(
-        "crates/host/tests/support/program.rs",
+        "crates/server/tests/support/program.rs",
         "use std::os::unix::fs::PermissionsExt;\n",
     )?;
     write(

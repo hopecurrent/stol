@@ -8,7 +8,7 @@
 //! A weave alone is enough to start a stol: a posted record is placed
 //! at its start.
 
-#[path = "../../host/tests/support/program.rs"]
+#[path = "support/program.rs"]
 mod program;
 
 use std::error::Error;

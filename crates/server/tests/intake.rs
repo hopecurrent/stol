@@ -12,7 +12,7 @@
 //! while the test runs. Nothing the test checks hangs on that length: an
 //! idea asks until a ruling is kept, however often that is.
 
-#[path = "../../host/tests/support/program.rs"]
+#[path = "support/program.rs"]
 mod program;
 
 use std::error::Error;

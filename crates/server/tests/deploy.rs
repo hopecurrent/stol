@@ -20,7 +20,7 @@
 //! `scripts/setup` installs `jq` on macOS and Linux, and `scripts/setup
 //! --check` names it when it is missing; GitHub's runners have it.
 
-#[path = "../../host/tests/support/program.rs"]
+#[path = "support/program.rs"]
 mod program;
 
 use std::error::Error;

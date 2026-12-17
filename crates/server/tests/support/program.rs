@@ -7,8 +7,9 @@
 //! no mode of its own.
 //!
 //! - **A program** ([`program`]) is the script's text after a first line
-//!   `#!/bin/sh`, in a file. On Unix the file is given an execute bit, and
-//!   is run as it is. On Windows a file can be run when it is a file, and
+//!   `#!/bin/sh`, in a file, given an execute bit, which Unix runs it by
+//!   and Windows does not ask for. On Unix it is run as it is. On Windows a
+//!   file can be run when it is a file, and
 //!   one whose name does not end `.exe`, `.cmd` or `.bat` is started with
 //!   `sh` (decision 0054, point 5): the file is left as it is written, so
 //!   a test that runs it runs that rule, the one a stol runs a leaf file
@@ -31,6 +32,15 @@
 //!   on Windows Ctrl-Break, sent to the program's own process group,
 //!   which it was started in for that.
 //!
+//! - **A program is made once, whole, and never written while it runs**
+//!   ([`made`]): a `sh` started for it writes it beside its place, gives it
+//!   an execute bit and moves it there. On Linux a file that a process has
+//!   open to write cannot be run ("Text file busy"), and every process a
+//!   test process starts holds, until it runs its own program, whatever
+//!   that test process had open at that moment: so this process never
+//!   opens a program to write, and a program running is replaced, never
+//!   written.
+//!
 //! Each test file includes this one by its path, as `support/contract.rs`
 //! is included.
 
@@ -39,8 +49,9 @@
 
 use std::env::consts::EXE_SUFFIX;
 use std::ffi::OsStr;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 use tokio::process::{Child, Command};
 
@@ -48,9 +59,36 @@ use tokio::process::{Child, Command};
 /// by a stol, as a leaf file is, or by `sh`, by its path or as a name on
 /// the `PATH`. The script is read by `sh` on every system.
 pub fn program(path: impl AsRef<Path>, script: &str) -> io::Result<()> {
-    let path = path.as_ref();
-    std::fs::write(path, format!("#!/bin/sh\n{script}\n"))?;
-    runnable(path)
+    let text = format!("#!/bin/sh\n{script}\n");
+    made(path.as_ref(), Stdio::piped(), Some(text.as_bytes()))
+}
+
+/// Make the program `path` from what a `sh` started for it reads on its
+/// standard input, `from`, with `text` written there when it is given:
+/// written as `<path>.new`, given an execute bit, and moved to `path`. This
+/// process never has the program open to write (see the top of this file),
+/// and a program already at `path` is replaced, not written.
+fn made(path: &Path, from: Stdio, text: Option<&[u8]>) -> io::Result<()> {
+    let mut maker = std::process::Command::new("sh")
+        .args([
+            "-c",
+            r#"cat >"$MADE.new" && chmod 755 "$MADE.new" && mv -f "$MADE.new" "$MADE""#,
+        ])
+        .env("MADE", path)
+        .stdin(from)
+        .spawn()?;
+    if let Some(mut stdin) = maker.stdin.take() {
+        stdin.write_all(text.unwrap_or_default())?;
+    }
+    let status = maker.wait()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "{} could not be made: {status}",
+            path.display()
+        )))
+    }
 }
 
 /// The variable that says how many arguments the stand-in was handed.
@@ -75,7 +113,6 @@ pub fn on_path(
     script: &str,
 ) -> io::Result<PathBuf> {
     let found = folder.as_ref().join(format!("{name}{EXE_SUFFIX}"));
-    std::fs::copy(stand_in, &found)?;
     // Each argument is set into `"$@"` from its variable, which is then
     // unset, so the script and what it runs see only what they were
     // handed.
@@ -89,7 +126,10 @@ pub fn on_path(
          done\n\
          unset {ARGUMENTS} at\n"
     );
+    // The script first, so nothing runs the program before its script is
+    // there.
     std::fs::write(script_of(&found), format!("{arguments}{script}\n"))?;
+    made(&found, Stdio::from(std::fs::File::open(stand_in)?), None)?;
     Ok(found)
 }
 
@@ -102,27 +142,6 @@ pub fn script_of(program: &Path) -> PathBuf {
         .unwrap_or_default();
     let name = name.strip_suffix(EXE_SUFFIX).unwrap_or(&name);
     program.with_file_name(format!("{name}.sh"))
-}
-
-/// Give the file at `path` an execute bit: a file Unix runs.
-#[cfg(unix)]
-fn runnable(path: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-}
-
-/// Windows runs any file that is a file (decision 0054, point 5): there is
-/// nothing to give it.
-#[cfg(windows)]
-fn runnable(path: &Path) -> io::Result<()> {
-    if path.is_file() {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!(
-            "{} is not a file",
-            path.display()
-        )))
-    }
 }
 
 /// The command that starts the program file `path`, a script with a
@@ -158,6 +177,29 @@ pub fn alive(id: &str) -> bool {
             .args(["-c", r#"kill -0 "$1" 2>/dev/null"#, "sh", id])
             .status()
             .is_ok_and(|status| status.success())
+}
+
+/// Which of the processes `ids`, as a script's `sh` gave them, are still
+/// there: one `sh` asks of them all, as [`alive`] asks of one, so the
+/// answer takes one `sh`'s start however many there are.
+pub fn living(ids: &[String]) -> Vec<String> {
+    let output = std::process::Command::new("sh")
+        .args([
+            "-c",
+            r#"for id; do kill -0 "$id" 2>/dev/null && echo "$id"; done; exit 0"#,
+            "sh",
+        ])
+        .args(ids.iter().map(|id| id.trim()))
+        .output();
+    output.map_or_else(
+        |_| Vec::new(),
+        |output| {
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .map(str::to_string)
+                .collect()
+        },
+    )
 }
 
 /// End the process `id`, as a script's `sh` gave it, at once: what a test

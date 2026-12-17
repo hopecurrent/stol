@@ -9,7 +9,7 @@
 //! placed there and tells `step` how command N ended. The stol's parts are
 //! built by hand, so that each test says only its command.
 
-#[path = "../../host/tests/support/program.rs"]
+#[path = "support/program.rs"]
 mod program;
 mod support;
 

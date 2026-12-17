@@ -16,7 +16,7 @@
 //! threading names. The fake writes each `-e NAME` it is given, and the
 //! value of `NAME` in its own environment, to a second file.
 
-#[path = "../../host/tests/support/program.rs"]
+#[path = "support/program.rs"]
 mod program;
 
 use std::error::Error;

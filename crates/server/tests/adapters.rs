@@ -2,7 +2,7 @@
 //! event (decision 0025, point 2). No requirement id names them yet: each
 //! test cites the decision.
 
-#[path = "../../host/tests/support/program.rs"]
+#[path = "support/program.rs"]
 mod program;
 
 use std::error::Error;

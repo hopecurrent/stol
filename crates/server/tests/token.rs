@@ -5,7 +5,7 @@
 //! The spec has no requirement id for the token yet: these tests cite
 //! decision 0025, point 9.
 
-#[path = "../../host/tests/support/program.rs"]
+#[path = "support/program.rs"]
 mod program;
 
 use std::error::Error;
