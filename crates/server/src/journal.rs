@@ -18,6 +18,8 @@
 //!
 //! What is guaranteed of the file, on every system:
 //!
+//! - One journal writes it (**`STOL-writer`**): it is locked while a
+//!   journal has it open, and a second does not open it.
 //! - Each line is written at the end of the file's whole lines, never
 //!   where an earlier write stopped, and flushed to the disk before the
 //!   store says it is written.
@@ -40,7 +42,7 @@
 //! what a step produced is not one this store writes.
 
 use std::{
-    fs::{File, OpenOptions},
+    fs::{File, OpenOptions, TryLockError},
     io::{self, Read, Seek, SeekFrom, Write},
     path::Path,
 };
@@ -160,19 +162,42 @@ where
     /// again. The store opens without it. The directory the file lives in is
     /// not created.
     ///
+    /// **`STOL-writer`.** The file is locked, before it is read, for as long
+    /// as the journal is open, and the system lets the lock go however the
+    /// process ends, so two stols never write one file: each line is written
+    /// at the end of the whole lines this journal read, and a second writer
+    /// would write over the first's. The lock is the system's own
+    /// (`File::try_lock`). On a system whose locks bind every program, not
+    /// only one that asks for a lock, no other program can read the file
+    /// either until the journal is closed.
+    ///
     /// # Errors
     ///
-    /// An [`io::Error`] when the file cannot be opened, read or cut back, and
-    /// one of kind [`io::ErrorKind::InvalidData`] naming the line when a
-    /// whole line is not one this store wrote: that is damage, not a crash,
-    /// and the store does not guess past it.
+    /// One of kind [`io::ErrorKind::ResourceBusy`] when another journal has
+    /// the file open, in this process or another. An [`io::Error`] when the
+    /// file cannot be opened, locked, read or cut back, and one of kind
+    /// [`io::ErrorKind::InvalidData`] naming the line when a whole line is
+    /// not one this store wrote: that is damage, not a crash, and the store
+    /// does not guess past it.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
+        let path = path.as_ref();
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(path)?;
+        file.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => io::Error::new(
+                io::ErrorKind::ResourceBusy,
+                format!(
+                    "another stol is running with its records in {}: stop it, or give this one \
+                     another file (data, or --data)",
+                    path.display()
+                ),
+            ),
+            TryLockError::Error(error) => error,
+        })?;
 
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
