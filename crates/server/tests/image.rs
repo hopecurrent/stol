@@ -4,10 +4,13 @@
 //! **`STOL-command`.** Decision 0029, points 1 and 2: a weave's tools live
 //! in its image, and a laptop runs each command there, not with the
 //! machine's tools. The binary is run as a process, talked to over HTTP,
-//! with a fake `docker` first on its `PATH`: a small sh script that writes
-//! its arguments to a file and runs what comes after the image, in the
-//! weave's folder, as the image would in its working directory. So these
-//! tests need no Docker.
+//! with a fake `docker` first on its `PATH`. stol runs `docker` by its name,
+//! and the system finds it, so the fake is the tests' stand-in program
+//! named `docker` (`program::on_path`), found by the rule the real one is
+//! found by on each system. It runs a small sh script that writes its
+//! arguments to a file and runs what comes after the image, in the weave's
+//! folder, as the image would in its working directory. So these tests
+//! need no Docker.
 //!
 //! Decision 0031, point 4: the container is handed the variables the
 //! threading names. The fake writes each `-e NAME` it is given, and the
@@ -75,7 +78,12 @@ impl Weave {
             seen = weave.seen().display(),
             folder = weave.0.display(),
         );
-        weave.script("bin/docker", &docker)?;
+        program::on_path(
+            env!("CARGO_BIN_EXE_stand-in"),
+            weave.0.join("bin"),
+            "docker",
+            &docker,
+        )?;
         Ok(weave)
     }
 
