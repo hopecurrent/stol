@@ -421,25 +421,385 @@ async fn asked_of_a_closed_port(scratch: &Scratch) -> Result<(u16, String, Durat
     Ok((status, error, took))
 }
 
-/// What names a system in Rust: an attribute or macro that asks for one,
-/// and the paths of what only one system has. The wasm `target_arch` of
-/// `stol-worker` is another matter (decision 0054, point 1).
-const NAMES_A_SYSTEM: [&str; 7] = [
+/// The files that may name a system (decision 0054, point 1): the seam,
+/// `crates/server/src/system.rs` and the folder beside it, and the two
+/// test files that hold what only one system means, the tests' one helper
+/// and this file. Nothing else, test code included.
+fn may_name_a_system(file: &str) -> bool {
+    file == "crates/server/src/system.rs"
+        || file.starts_with("crates/server/src/system/")
+        || file == "crates/host/tests/support/program.rs"
+        || file == "crates/server/tests/system.rs"
+}
+
+/// What a `cfg`, `cfg_attr` or `cfg!` may not ask for outside the seam: a
+/// system, by its family, its name, its environment or its maker.
+/// `target_arch` is one too, but for the wasm of `stol-worker`.
+const ASKS_FOR_A_SYSTEM: [&str; 7] = [
     "unix",
     "windows",
     "target_os",
     "target_family",
-    "std::os::",
-    "nix::",
+    "target_env",
+    "target_vendor",
+    "target_arch",
+];
+
+/// The crates that are one system's own, or that hide which one: named
+/// first in a path, or in a `use` or an `extern crate`.
+const CRATES_OF_A_SYSTEM: [&str; 6] = [
+    "nix",
+    "libc",
+    "windows_sys",
+    "winapi",
+    "windows",
     "process_wrap",
 ];
 
+/// Two parts of a path, one after the other, that name what only one
+/// system has: `std::os`, `std::os::unix`, `tokio::signal::unix` and
+/// `tokio::signal::windows` however they are reached, and the system's
+/// name as `std::env::consts` says it.
+const PARTS_OF_A_SYSTEM: [(&str, &str); 10] = [
+    ("std", "os"),
+    ("core", "os"),
+    ("os", "unix"),
+    ("os", "windows"),
+    ("os", "linux"),
+    ("os", "macos"),
+    ("signal", "unix"),
+    ("signal", "windows"),
+    ("consts", "OS"),
+    ("consts", "FAMILY"),
+];
+
+/// The names of signals, which no code outside the seam says (decision
+/// 0054, point 1).
+const SIGNALS: [&str; 31] = [
+    "SIGHUP",
+    "SIGINT",
+    "SIGQUIT",
+    "SIGILL",
+    "SIGTRAP",
+    "SIGABRT",
+    "SIGIOT",
+    "SIGBUS",
+    "SIGFPE",
+    "SIGKILL",
+    "SIGUSR1",
+    "SIGSEGV",
+    "SIGUSR2",
+    "SIGPIPE",
+    "SIGALRM",
+    "SIGTERM",
+    "SIGSTKFLT",
+    "SIGCHLD",
+    "SIGCONT",
+    "SIGSTOP",
+    "SIGTSTP",
+    "SIGTTIN",
+    "SIGTTOU",
+    "SIGURG",
+    "SIGXCPU",
+    "SIGXFSZ",
+    "SIGVTALRM",
+    "SIGPROF",
+    "SIGWINCH",
+    "SIGIO",
+    "SIGSYS",
+];
+
+/// One token of Rust's source, as far as the guard reads it: a word (a
+/// name or a keyword), a string's text, a number, or one mark. A comment
+/// is no token, and a string's text is never read as code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Token {
+    Word(String),
+    Text(String),
+    Number,
+    Mark(char),
+}
+
+/// The tokens of `source`, each with the line it starts on, counted from 1.
+fn tokens(source: &str) -> Vec<(Token, usize)> {
+    let chars: Vec<char> = source.chars().collect();
+    let at = |i: usize| chars.get(i).copied();
+    let word_start = |c: Option<char>| c.is_some_and(|c| c.is_alphabetic() || c == '_');
+    let in_word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    // The end of a string whose text starts at `from`, `hashes` `#` after
+    // its closing `"` (none for a string that is not raw, whose `\`
+    // escapes the next character).
+    let string_end = |from: usize, hashes: Option<usize>| {
+        let mut i = from;
+        while let Some(c) = at(i) {
+            match (c, hashes) {
+                ('\\', None) => i += 2,
+                ('"', None) => return (i, i + 1),
+                ('"', Some(n)) if (1..=n).all(|k| at(i + k) == Some('#')) => return (i, i + 1 + n),
+                _ => i += 1,
+            }
+        }
+        (chars.len(), chars.len())
+    };
+    let mut read = Vec::new();
+    let mut i = 0;
+    let mut line = 1;
+    while let Some(c) = at(i) {
+        let start = i;
+        let starts_on = line;
+        match c {
+            '/' if at(i + 1) == Some('/') => {
+                while at(i).is_some_and(|c| c != '\n') {
+                    i += 1;
+                }
+            }
+            '/' if at(i + 1) == Some('*') => {
+                let mut depth = 0;
+                while i < chars.len() {
+                    if at(i) == Some('/') && at(i + 1) == Some('*') {
+                        depth += 1;
+                        i += 2;
+                    } else if at(i) == Some('*') && at(i + 1) == Some('/') {
+                        depth -= 1;
+                        i += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            '"' => {
+                let (end, after) = string_end(i + 1, None);
+                read.push((Token::Text(chars[i + 1..end].iter().collect()), starts_on));
+                i = after;
+            }
+            '\'' if at(i + 1) == Some('\\') => {
+                // A character written with an escape: to its closing `'`.
+                i += 3;
+                while at(i).is_some_and(|c| c != '\'') {
+                    i += 1;
+                }
+                i += 1;
+                read.push((Token::Text(String::new()), starts_on));
+            }
+            '\'' if at(i + 2) == Some('\'') => {
+                read.push((Token::Text(String::new()), starts_on));
+                i += 3;
+            }
+            c if word_start(Some(c)) => {
+                while in_word(at(i)) {
+                    i += 1;
+                }
+                let word: String = chars[start..i].iter().collect();
+                let raw = matches!(word.as_str(), "r" | "br" | "cr");
+                let hashes = (i..).take_while(|k| at(*k) == Some('#')).count();
+                if raw && at(i + hashes) == Some('"') {
+                    let (end, after) = string_end(i + hashes + 1, Some(hashes));
+                    let text = chars[i + hashes + 1..end].iter().collect();
+                    read.push((Token::Text(text), starts_on));
+                    i = after;
+                } else if matches!(word.as_str(), "b" | "c") && at(i) == Some('"') {
+                    let (end, after) = string_end(i + 1, None);
+                    read.push((Token::Text(chars[i + 1..end].iter().collect()), starts_on));
+                    i = after;
+                } else if word == "b" && at(i) == Some('\'') {
+                    // A byte, as a character is read.
+                    i += 1;
+                    if at(i) == Some('\\') {
+                        i += 1;
+                    }
+                    i += 1;
+                    while at(i).is_some_and(|c| c != '\'') {
+                        i += 1;
+                    }
+                    i += 1;
+                    read.push((Token::Text(String::new()), starts_on));
+                } else if word == "r" && at(i) == Some('#') && word_start(at(i + 1)) {
+                    // A raw name, `r#name`: the name.
+                    let from = i + 1;
+                    i = from;
+                    while in_word(at(i)) {
+                        i += 1;
+                    }
+                    read.push((Token::Word(chars[from..i].iter().collect()), starts_on));
+                } else {
+                    read.push((Token::Word(word), starts_on));
+                }
+            }
+            c if c.is_ascii_digit() => {
+                while in_word(at(i)) {
+                    i += 1;
+                }
+                read.push((Token::Number, starts_on));
+            }
+            c => {
+                if !c.is_whitespace() {
+                    read.push((Token::Mark(c), starts_on));
+                }
+                i += 1;
+            }
+        }
+        line += chars[start..i.min(chars.len())]
+            .iter()
+            .filter(|c| **c == '\n')
+            .count();
+    }
+    read
+}
+
+/// One part of a path, with the line it is on.
+type Part = (String, usize);
+
+/// Each path of the `use` tree that starts at `at`, after `use`, with
+/// `prefix` before it: `a::{b, c::{d, e as f}}` is `a::b`, `a::c::d` and
+/// `a::c::e`. `at` is left after the tree.
+fn use_tree(read: &[(Token, usize)], at: &mut usize, prefix: &[Part], paths: &mut Vec<Vec<Part>>) {
+    let mut path = prefix.to_vec();
+    loop {
+        match read.get(*at) {
+            Some((Token::Mark(':'), _)) => *at += 1,
+            Some((Token::Word(word), _)) if word == "as" => {
+                *at += 2;
+                break;
+            }
+            Some((Token::Word(word), line)) => {
+                path.push((word.clone(), *line));
+                *at += 1;
+            }
+            Some((Token::Mark('{'), _)) => {
+                *at += 1;
+                loop {
+                    match read.get(*at) {
+                        Some((Token::Mark('}'), _)) => {
+                            *at += 1;
+                            return;
+                        }
+                        Some((Token::Mark(','), _)) => *at += 1,
+                        None => return,
+                        Some(_) => {
+                            let before = *at;
+                            use_tree(read, at, &path, paths);
+                            if *at == before {
+                                *at += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            Some((Token::Mark('*'), _)) => {
+                *at += 1;
+                break;
+            }
+            _ => break,
+        }
+    }
+    paths.push(path);
+}
+
+/// The lines of `source`, the file `file` from the workspace's root, that
+/// name a system: a `cfg`, `cfg_attr` or `cfg!` that asks for one, read to
+/// its closing bracket over as many lines as it takes; a path, written out
+/// or reached through a grouped `use`, that names what only one system
+/// has; and a signal's name. A comment and a string name nothing.
+fn lines_naming_a_system(file: &str, source: &str) -> Vec<usize> {
+    let read = tokens(source);
+    let word = |i: usize| match read.get(i) {
+        Some((Token::Word(word), _)) => Some(word.as_str()),
+        _ => None,
+    };
+    let mark = |i: usize, c: char| matches!(read.get(i), Some((Token::Mark(m), _)) if *m == c);
+    let mut named = Vec::new();
+    let mut paths: Vec<(Vec<Part>, bool)> = Vec::new();
+    for (i, (token, line)) in read.iter().enumerate() {
+        let Token::Word(name) = token else { continue };
+        if name == "cfg" || name == "cfg_attr" {
+            let open = if name == "cfg" && mark(i + 1, '!') {
+                i + 2
+            } else {
+                i + 1
+            };
+            if mark(open, '(') {
+                let mut depth = 0;
+                let mut k = open;
+                while k < read.len() {
+                    if mark(k, '(') {
+                        depth += 1;
+                    } else if mark(k, ')') {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else if let Some(asked) = word(k) {
+                        let wasm = asked == "target_arch"
+                            && file.starts_with("crates/worker/")
+                            && mark(k + 1, '=')
+                            && matches!(read.get(k + 2), Some((Token::Text(text), _)) if text == "wasm32");
+                        if ASKS_FOR_A_SYSTEM.contains(&asked) && !wasm {
+                            named.push(*line);
+                        }
+                    }
+                    k += 1;
+                }
+            }
+        }
+        if SIGNALS.contains(&name.as_str()) {
+            named.push(*line);
+        }
+        if name == "use" {
+            let mut at = i + 1;
+            let mut used = Vec::new();
+            use_tree(&read, &mut at, &[], &mut used);
+            paths.extend(used.into_iter().map(|path| (path, true)));
+        }
+        if name == "crate"
+            && i > 0
+            && word(i - 1) == Some("extern")
+            && let Some(named_crate) = word(i + 1)
+        {
+            let line = read.get(i + 1).map_or(*line, |(_, line)| *line);
+            paths.push((vec![(named_crate.to_string(), line)], true));
+        }
+        // A path written out, from its first part.
+        let after_parts = i >= 2 && mark(i - 1, ':') && mark(i - 2, ':');
+        if !after_parts {
+            let mut path = vec![(name.clone(), *line)];
+            let mut k = i + 1;
+            while mark(k, ':') && mark(k + 1, ':') {
+                match read.get(k + 2) {
+                    Some((Token::Word(part), line)) => path.push((part.clone(), *line)),
+                    _ => break,
+                }
+                k += 3;
+            }
+            paths.push((path, false));
+        }
+    }
+    for (path, used) in &paths {
+        if let Some((first, line)) = path.first() {
+            let one_systems = CRATES_OF_A_SYSTEM.contains(&first.as_str()) || first == "unix";
+            if one_systems && (path.len() > 1 || *used) {
+                named.push(*line);
+            }
+        }
+        for pair in path.windows(2) {
+            if let [(before, _), (after, line)] = pair
+                && PARTS_OF_A_SYSTEM.contains(&(before.as_str(), after.as_str()))
+            {
+                named.push(*line);
+            }
+        }
+    }
+    named.sort_unstable();
+    named.dedup();
+    named
+}
+
 /// Each line of the Rust under `root`, a workspace, that names a system
-/// where no line may: outside `crates/server/src/system.rs` and
-/// `crates/server/src/system/`, test code aside (a crate's `tests/`, and a
-/// `tests.rs`). A line names one when it asks `cfg` for a system, or uses
-/// a path only one system has; a comment does not. Each is
-/// `<file>:<line>: <the line>`, the file from `root`, with `/`.
+/// where no line may ([`may_name_a_system`], [`lines_naming_a_system`]):
+/// `<file>:<line>: <the line>`, the file from `root`, with `/`, in the
+/// order of the files' names and then of their lines.
 fn named_outside_the_seam(root: &Path) -> std::io::Result<Vec<String>> {
     let mut files = Vec::new();
     let mut folders = vec![root.join("crates")];
@@ -447,45 +807,41 @@ fn named_outside_the_seam(root: &Path) -> std::io::Result<Vec<String>> {
         for entry in std::fs::read_dir(&folder)? {
             let path = entry?.path();
             if path.is_dir() {
-                folders.push(path);
+                if path.file_name().is_none_or(|name| name != "target") {
+                    folders.push(path);
+                }
             } else if path.extension().is_some_and(|ending| ending == "rs") {
-                files.push(path);
+                let from_root = path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                files.push((from_root, path));
             }
         }
     }
     files.sort();
     let mut named = Vec::new();
-    for file in files {
-        let from_root = file
-            .strip_prefix(root)
-            .unwrap_or(&file)
-            .components()
-            .map(|part| part.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/");
-        let seam = from_root == "crates/server/src/system.rs"
-            || from_root.starts_with("crates/server/src/system/");
-        let test = from_root.split('/').nth(2) == Some("tests") || from_root.ends_with("/tests.rs");
-        if seam || test {
+    for (from_root, file) in files {
+        if may_name_a_system(&from_root) {
             continue;
         }
-        for (number, line) in std::fs::read_to_string(&file)?.lines().enumerate() {
-            let code = line.trim_start();
-            let asks_cfg = code.contains("cfg(") || code.contains("cfg!(");
-            let names = NAMES_A_SYSTEM.iter().any(|name| {
-                code.contains(name) && (asks_cfg || name.ends_with("::") || *name == "process_wrap")
-            });
-            if names && !code.starts_with("//") {
-                named.push(format!("{from_root}:{}: {code}", number + 1));
-            }
+        let source = std::fs::read_to_string(&file)?;
+        let lines: Vec<&str> = source.lines().collect();
+        for number in lines_naming_a_system(&from_root, &source) {
+            let line = lines.get(number - 1).map_or("", |line| line.trim());
+            named.push(format!("{from_root}:{number}: {line}"));
         }
     }
     Ok(named)
 }
 
 /// **Decision 0054, points 1 and 7.** No source of this workspace names a
-/// system outside `crates/server/src/system`: each line that does is said,
-/// with its file and its line.
+/// system outside `crates/server/src/system`, but the two test files that
+/// hold what only one system means: each line that does is said, with its
+/// file and its line.
 #[test]
 fn decision_0054_point_7_no_source_names_a_system_outside_the_seam() -> TestResult {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -501,9 +857,13 @@ fn decision_0054_point_7_no_source_names_a_system_outside_the_seam() -> TestResu
 }
 
 /// **Decision 0054, point 7.** The check above finds what it looks for: in
-/// a workspace made here, a system named in a crate's source is said with
-/// its file and line, and one named in the seam, in a test, or in a
-/// comment is not.
+/// a workspace made here, each way Rust names a system is said with its
+/// file and line, in a crate's source and in its tests alike: a `cfg`, a
+/// `cfg_attr` and a `cfg!`, one written over several lines; a grouped
+/// `use`; a system's module of `std` or of `tokio::signal` with no `cfg`;
+/// the crates of one system; the system's name in `std::env::consts`; a
+/// signal's name. One named in the seam, in the two test files that may,
+/// in a comment or a string, or the wasm of `stol-worker`, is not.
 #[test]
 fn decision_0054_point_7_a_system_named_outside_the_seam_is_said() -> TestResult {
     let scratch = Scratch::new("named")?;
@@ -517,7 +877,19 @@ fn decision_0054_point_7_a_system_named_outside_the_seam_is_said() -> TestResult
     write("crates/server/src/system.rs", "#[cfg(unix)]\nmod unix;\n")?;
     write(
         "crates/server/src/system/windows.rs",
-        "use process_wrap::tokio::JobObject;\n",
+        "use process_wrap::tokio::JobObject;\nconst S: i32 = SIGKILL;\n",
+    )?;
+    write(
+        "crates/server/tests/system.rs",
+        "#[cfg(windows)]\nmod windows {}\n",
+    )?;
+    write(
+        "crates/host/tests/support/program.rs",
+        "use std::os::unix::fs::PermissionsExt;\n",
+    )?;
+    write(
+        "crates/worker/src/lib.rs",
+        "#[cfg(target_arch = \"wasm32\")]\nmod object;\n",
     )?;
     write("crates/server/tests/kill.rs", "use nix::unistd::Pid;\n")?;
     write(
@@ -526,15 +898,64 @@ fn decision_0054_point_7_a_system_named_outside_the_seam_is_said() -> TestResult
     )?;
     write(
         "crates/server/src/command.rs",
-        "// `std::os::unix` is not used here.\nfn f() {}\n#[cfg(not(unix))]\nfn g() {}\n",
+        concat!(
+            "// `std::os::unix` is not used here, nor SIGTERM.\n",
+            "/* a comment: cfg(unix), /* within: nix::unistd */ libc::kill */\n",
+            "const SAID: &str = \"signal: 9 (SIGKILL) cfg(windows) std::os::unix\";\n",
+            "const RAW: &str = r#\"tokio::signal::unix and \"cfg(unix)\"\"#;\n",
+            "const QUOTE: char = '\"';\n",
+            "const DESIGN_LOOP: &str = \"x\";\n",
+            "fn f<'a>(x: &'a str) -> &'a str { x }\n",
+            "#[cfg(test)]\n",
+            "fn g() {}\n",
+            "#[cfg_attr(unix, path = \"u.rs\")]\n",
+            "mod h;\n",
+            "#[cfg(any(\n",
+            "    target_os = \"linux\",\n",
+            "    target_os = \"macos\"\n",
+            "))]\n",
+            "fn i() {}\n",
+            "const ESCAPED: &str = \"a \\\" cfg(unix) \\\\\";\n",
+            "const BYTES: &[u8] = b\"nix::\";\n",
+            "const C: char = '\\'';\n",
+            "#[cfg(not(windows))]\n",
+            "fn j() {}\n",
+        ),
+    )?;
+    write(
+        "crates/server/src/main.rs",
+        concat!(
+            "use std::{\n",
+            "    io,\n",
+            "    os::unix::process::CommandExt,\n",
+            "};\n",
+            "use tokio::signal::{self, unix::SignalKind};\n",
+            "async fn stop() {\n",
+            "    let _terminate = tokio::signal::unix::signal(SignalKind::terminate());\n",
+            "    let _ = tokio::signal::windows::ctrl_break();\n",
+            "    let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGTERM);\n",
+            "}\n",
+        ),
     )?;
     write(
         "crates/host/src/lib.rs",
-        "use std::os::unix::fs::PermissionsExt;\n",
+        concat!(
+            "extern crate libc;\n",
+            "fn a() { unsafe { libc::getpid() }; }\n",
+            "fn b() { windows_sys::Win32::Foundation::CloseHandle(0); }\n",
+            "fn c() { winapi::um::processthreadsapi::GetCurrentProcess(); }\n",
+            "fn d() -> u8 { let s = SIGKILL; s }\n",
+            "fn e() -> bool { cfg!(windows) }\n",
+            "fn f() -> &'static str { std::env::consts::OS }\n",
+            "use process_wrap::tokio::JobObject;\n",
+            "fn g() { let unix = 1; let windows = unix; }\n",
+            "#[cfg(target_arch = \"x86_64\")]\n",
+            "fn h() {}\n",
+        ),
     )?;
     write(
-        "crates/worker/src/lib.rs",
-        "#[cfg(target_arch = \"wasm32\")]\nmod object;\n",
+        "crates/core/src/lib.rs",
+        "use std::{\n    os::windows::process::CommandExt,\n};\n",
     )?;
 
     let named = named_outside_the_seam(&scratch.0)?;
@@ -542,8 +963,26 @@ fn decision_0054_point_7_a_system_named_outside_the_seam_is_said() -> TestResult
     assert_eq!(
         named,
         [
-            "crates/host/src/lib.rs:1: use std::os::unix::fs::PermissionsExt;",
-            "crates/server/src/command.rs:3: #[cfg(not(unix))]",
+            "crates/core/src/lib.rs:2: os::windows::process::CommandExt,",
+            "crates/host/src/lib.rs:1: extern crate libc;",
+            "crates/host/src/lib.rs:2: fn a() { unsafe { libc::getpid() }; }",
+            "crates/host/src/lib.rs:3: fn b() { windows_sys::Win32::Foundation::CloseHandle(0); }",
+            "crates/host/src/lib.rs:4: fn c() { winapi::um::processthreadsapi::GetCurrentProcess(); }",
+            "crates/host/src/lib.rs:5: fn d() -> u8 { let s = SIGKILL; s }",
+            "crates/host/src/lib.rs:6: fn e() -> bool { cfg!(windows) }",
+            "crates/host/src/lib.rs:7: fn f() -> &'static str { std::env::consts::OS }",
+            "crates/host/src/lib.rs:8: use process_wrap::tokio::JobObject;",
+            "crates/host/src/lib.rs:10: #[cfg(target_arch = \"x86_64\")]",
+            "crates/server/src/command.rs:10: #[cfg_attr(unix, path = \"u.rs\")]",
+            "crates/server/src/command.rs:12: #[cfg(any(",
+            "crates/server/src/command.rs:20: #[cfg(not(windows))]",
+            "crates/server/src/main.rs:3: os::unix::process::CommandExt,",
+            "crates/server/src/main.rs:5: use tokio::signal::{self, unix::SignalKind};",
+            "crates/server/src/main.rs:7: let _terminate = tokio::signal::unix::signal(SignalKind::terminate());",
+            "crates/server/src/main.rs:8: let _ = tokio::signal::windows::ctrl_break();",
+            "crates/server/src/main.rs:9: let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGTERM);",
+            "crates/server/src/main/tests.rs:1: #[cfg(windows)]",
+            "crates/server/tests/kill.rs:1: use nix::unistd::Pid;",
         ]
     );
     Ok(())
