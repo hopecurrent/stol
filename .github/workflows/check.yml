@@ -38,6 +38,17 @@ jobs:
           # a floor held on one system would never see the other's.
           - runner: windows-latest
             parts: clippy doc test
+          # The tests alone. macOS compiles what Linux does (cfg(unix): no
+          # source names a system finer than that), so clippy and the
+          # documents say there what they say on Linux. What differs is how
+          # the code runs: the BSD tools a test's script calls, a file system
+          # that ignores case, /tmp a link to /private/tmp, and the locks.
+          # stol is released for macOS, so its tests run there. The coverage
+          # floor is held here too; the tests that need docker skip, as the
+          # runner has none. On a private repository its minutes count ten
+          # times Linux's; to drop it, remove these lines.
+          - runner: macos-latest
+            parts: test
     defaults:
       run:
         # Git's bash on Windows: ./check is one script for every system.

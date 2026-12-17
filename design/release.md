@@ -229,10 +229,14 @@ stol runs a command's line with `sh` from the `PATH` on every system
 `sh`, Git's being the expected one.
 
 **The check.** `.github/workflows/check.yml` runs `./check` on
-`ubuntu-latest` and on `windows-latest`, a matrix over the system. Linux
-runs every part. Windows runs the parts whose answer depends on the
-system, `./check clippy doc test`: formatting and the WebAssembly builds
-are the same on every system and run once. The coverage floor is held on
+`ubuntu-latest`, `windows-latest` and `macos-latest`, a matrix over the
+system. Linux runs every part. Windows runs the parts whose answer
+depends on the system, `./check clippy doc test`: formatting and the
+WebAssembly builds are the same on every system and run once. macOS runs
+`./check test` alone: it compiles what Linux compiles, so clippy and the
+documents say there what they say on Linux, and only how the code runs
+differs. Its runner's minutes count ten times Linux's on a private
+repository; it is one entry of the matrix, removed by deleting it. The coverage floor is held on
 each system over the code compiled there, since the files a system alone
 compiles (`crates/server/src/system`) are measured only on it. The status
 `main` requires is still named `check`: one job that passes only when
