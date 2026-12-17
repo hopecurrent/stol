@@ -10,7 +10,7 @@
 //!   `#!/bin/sh`, in a file, given an execute bit, which Unix runs it by
 //!   and Windows does not ask for. On Unix it is run as it is. On Windows a
 //!   file can be run when it is a file, and
-//!   one whose name does not end `.exe`, `.cmd` or `.bat` is started with
+//!   one whose name does not end `.exe`, `.com`, `.cmd` or `.bat` is started with
 //!   `sh` (decision 0054, point 5): the file is left as it is written, so
 //!   a test that runs it runs that rule, the one a stol runs a leaf file
 //!   by. A `sh` that runs it by its name reads the `#!` on either system.

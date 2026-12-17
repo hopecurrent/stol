@@ -18,12 +18,20 @@
 //!
 //! What is guaranteed of the file, on every system:
 //!
-//! - One stol writes it (**`STOL-writer`**): before a stol opens it, it
-//!   takes the journal's lock (`Lock`), on a small file beside it, the
-//!   journal's name with `.lock` added (`dev.journal.lock`), and holds it
-//!   while the stol runs; a second stol does not take it, and does not
-//!   start. The journal itself is not locked: any program can read it
-//!   while a stol runs, to back it up or to look at it.
+//! - One journal writes it (**`STOL-writer`**): [`Journal::open`] takes
+//!   the journal's lock (`Lock`), on a small file beside it, the journal's
+//!   name with `.lock` added (`dev.journal.lock`), before it reads the
+//!   file, and the journal holds it as long as it is open. A second
+//!   journal opened over the same file, in this process or another, does
+//!   not take it and does not open, so a second stol does not start. The
+//!   one way past the lock is [`Journal::open_unlocked`], hidden from the
+//!   documentation, which no stol calls: the store contract's tests open
+//!   a file again while the first journal is open.
+//! - The journal itself is not locked: a program can read it while a stol
+//!   runs, to back it up or to look at it. On Windows the stol holds it
+//!   open to write, so a program that opens it sharing writing with
+//!   others, as copying it does, reads it, and one that asks no other
+//!   program to be writing it is refused.
 //! - Each line is written at the end of the file's whole lines, never
 //!   where an earlier write stopped, and flushed to the disk before the
 //!   store says it is written.
@@ -34,7 +42,20 @@
 //!   write's bytes at the end of the file. Cut short of its newline, the
 //!   next open removes them; whole, the line is replayed, though the step
 //!   that wrote it was failed: the disk failed to say it was written, not
-//!   that it was not.
+//!   that it was not. So does a process that ends after a cut was made
+//!   and its flush failed, before a later write's flush made the file's
+//!   new length durable.
+//! - A file another program shortened while the stol ran, below the whole
+//!   lines this journal wrote, is written no more: the write that finds it
+//!   fails, writing nothing, and so does every later write of this
+//!   journal, whatever the file's length is then. What the journal holds
+//!   in memory is no longer what the file holds, and a line written after
+//!   a shortened file's end, or after bytes put back in its place, would
+//!   make a file that does not open again. Each step that writes fails;
+//!   what is held is still read. The stol started again reads the file as
+//!   it is then. A file another program lengthened is cut back to the
+//!   whole lines, as a failed write's bytes are: the journal cannot tell
+//!   the two apart.
 //!
 //! A step is one write ([`Keep::one_write`]): its lines are held while it
 //! runs and written, with the `Idempotency-Key` of the post the step was
@@ -127,11 +148,17 @@ pub struct Journal<R> {
     kept: MemoryStore<R>,
     /// A step's writes, while the host holds them.
     holding: Option<Holding<R>>,
+    /// Whether the file was found shorter than its whole lines: from then
+    /// on nothing is written ([`Journal::cut`]).
+    shortened: bool,
+    /// The journal's lock (`STOL-writer`), held as long as the journal is;
+    /// none when it was [opened unlocked](Journal::open_unlocked).
+    _lock: Option<Lock>,
 }
 
-/// **`STOL-writer`.** The lock that one stol at a time writes a journal:
-/// held by the stol for as long as it runs, taken before it opens the
-/// journal.
+/// **`STOL-writer`.** The lock that one journal at a time writes a file:
+/// taken by [`Journal::open`] before it reads the file, and held by the
+/// journal for as long as it is open, so by a stol for as long as it runs.
 ///
 /// It is a lock on the lock file beside the journal, the journal's name
 /// with `.lock` added, in the same folder: `dev.journal` is locked by
@@ -144,14 +171,14 @@ pub struct Journal<R> {
 /// locked file can be read while a stol runs, so what it said could not
 /// be read when it mattered.
 ///
-/// The journal is not locked, so any program can read it while a stol
-/// runs, on every system. A lock on the journal itself would keep every
-/// other program from reading it on a system whose locks bind every
-/// program, as Windows' do, and keep none on one whose locks bind only a
-/// program that asks for one, as Unix's do: the same stol would behave
-/// differently by system (decision 0057).
+/// The journal is not locked, so a program can read it while a stol runs,
+/// on every system, as the module says of Windows. A lock on the journal
+/// itself would keep every other program from reading it on a system
+/// whose locks bind every program, as Windows' do, and keep none on one
+/// whose locks bind only a program that asks for one, as Unix's do: the
+/// same stol would behave differently by system (decision 0057).
 #[derive(Debug)]
-pub(crate) struct Lock {
+struct Lock {
     /// The lock file, open and locked.
     _file: File,
 }
@@ -166,6 +193,14 @@ impl Lock {
     /// file by a hard link do not: each has its own lock file, and the lock
     /// does not hold between them.
     ///
+    /// Where the system cannot resolve the path, as on some RAM disks and
+    /// network drives on Windows, the lock file is named from the path as
+    /// it is given. It is still in the journal's own folder, so every
+    /// spelling that differs only in the folders it passes through, a
+    /// link to a folder among them, finds the same lock file; a symbolic
+    /// link to the journal file itself does not, there. Refusing to start
+    /// there instead would refuse a journal that opens.
+    ///
     /// # Errors
     ///
     /// One of kind [`io::ErrorKind::ResourceBusy`] when another stol holds
@@ -173,14 +208,15 @@ impl Lock {
     /// file when the journal cannot be made, or the lock file cannot be
     /// opened, made or locked: in a folder this account cannot write to, a
     /// stol whose journal is there does not start.
-    pub(crate) fn take(journal: &Path) -> io::Result<Self> {
+    fn take(journal: &Path) -> io::Result<Self> {
         OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(journal)?;
-        let mut name = OsString::from(fs::canonicalize(journal)?);
+        let mut name =
+            OsString::from(fs::canonicalize(journal).unwrap_or_else(|_| journal.to_path_buf()));
         name.push(".lock");
         let path = PathBuf::from(name);
         let named = |error: io::Error| {
@@ -212,6 +248,14 @@ impl Lock {
         })?;
         Ok(Self { _file: file })
     }
+}
+
+/// Why a journal whose file another program shortened writes nothing
+/// more.
+fn shortened() -> io::Error {
+    io::Error::other(
+        "the journal's file is shorter than what this stol wrote to it: another program          shortened it while the stol ran, so nothing more is written to it; stop the stol, and          start it again to read the file as it is now",
+    )
 }
 
 /// Replay `line` onto `kept`, as [`Journal::open`] reads it.
@@ -252,18 +296,40 @@ where
     /// again. The store opens without it. The directory the file lives in is
     /// not created.
     ///
-    /// **`STOL-writer`.** The journal does not lock the file: a stol takes
-    /// the journal's lock (`Lock`) before it opens it, so two stols never write
-    /// one file. Each line is written at the end of the whole lines this
-    /// journal read, and a second writer would write over the first's.
+    /// **`STOL-writer`.** The journal's lock (`Lock`) is taken first, before
+    /// the file is read, and held as long as the journal is, so two
+    /// journals never write one file. Each line is written at the end of
+    /// the whole lines this journal read, and a second writer would write
+    /// over the first's.
     ///
     /// # Errors
     ///
-    /// An [`io::Error`] when the file cannot be opened, read or cut back,
-    /// and one of kind [`io::ErrorKind::InvalidData`] naming the line when
-    /// a whole line is not one this store wrote: that is damage, not a
+    /// As `Lock::take` when the lock is not taken: of kind
+    /// [`io::ErrorKind::ResourceBusy`] when another journal holds it. An
+    /// [`io::Error`] when the file cannot be opened, read or cut back, and
+    /// one of kind [`io::ErrorKind::InvalidData`] naming the line when a
+    /// whole line is not one this store wrote: that is damage, not a
     /// crash, and the store does not guess past it.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
+        let lock = Lock::take(path.as_ref())?;
+        let mut journal = Self::open_unlocked(path)?;
+        journal._lock = Some(lock);
+        Ok(journal)
+    }
+
+    /// Open the journal at `path` as [`Journal::open`] does, taking no lock:
+    /// a second journal over the file is not refused, and two writing it
+    /// would write over each other's lines.
+    ///
+    /// Only for the store contract's tests, which open a file again while
+    /// the first journal over it is open and write through one at a time.
+    /// No stol calls it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Journal::open`], but for the lock.
+    #[doc(hidden)]
+    pub fn open_unlocked(path: impl AsRef<Path>) -> io::Result<Self> {
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -303,6 +369,8 @@ where
             len: whole as u64,
             kept,
             holding: None,
+            shortened: false,
+            _lock: None,
         })
     }
 
@@ -352,8 +420,28 @@ where
     /// when it holds more: the bytes a failed write left past them. The
     /// cut is pending while the file is longer than its whole lines, which
     /// the file's own length says.
+    ///
+    /// A cut made whose flush fails leaves the file as long as its whole
+    /// lines, so it is not tried again: the next write's flush makes the
+    /// file's new length durable, as a flush of data does the length it
+    /// needs to read it back, and the cut with it.
+    ///
+    /// # Errors
+    ///
+    /// An [`io::Error`] when the file's length cannot be read or the cut
+    /// cannot be made, and one saying so when the file is shorter than
+    /// its whole lines, another program having shortened it: then and from
+    /// then on, as the module says.
     fn cut(&mut self) -> io::Result<()> {
-        if self.file.metadata()?.len() != self.len {
+        if self.shortened {
+            return Err(shortened());
+        }
+        let on_disk = self.file.metadata()?.len();
+        if on_disk < self.len {
+            self.shortened = true;
+            return Err(shortened());
+        }
+        if on_disk > self.len {
             self.file.set_len(self.len)?;
             self.file.sync_data()?;
         }

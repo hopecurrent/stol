@@ -113,7 +113,8 @@ fn stol_arrival_journal_writes_nothing_for_nothing_held() -> Result<(), Box<dyn 
     let mut journal: Journal<Value> = Journal::open(&path)?;
     journal.hold();
     journal.write_held(None)?;
-    // Its length, which a journal's lock does not keep from being read.
+    // Its length, read while the journal is open: the journal's file is
+    // not locked, its lock file beside it is (decision 0057).
     let empty = fs::metadata(&path)?.len();
     journal.write_held(Some(("e-1", "1")))?;
     // One journal has the file at a time (`STOL-writer`).

@@ -194,8 +194,9 @@ fn stol_host_journal_opens_without_a_line_a_kill_cut_short() -> TestResult {
     let opened = dev(file.path())?;
     assert_eq!(opened.store().held().len(), 1);
     assert_eq!(stands(&opened, "1"), Some(("leased".to_string(), T)));
-    // Read once the journal has let the file go: one journal has it at a
-    // time (`STOL-writer`).
+    // Let go before the file is opened again: one journal has it at a
+    // time (`STOL-writer`). The file itself is not locked, and reads the
+    // same while a journal has it (decision 0057).
     drop(opened);
     assert_eq!(fs::read(file.path())?, whole);
     // What is written next starts on a line of its own.

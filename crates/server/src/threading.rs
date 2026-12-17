@@ -83,7 +83,7 @@ use stol_engine::define::Weave;
 use tokio::net::{TcpListener, ToSocketAddrs};
 
 use crate::command::{self, Leaves};
-use crate::journal::{Journal, Lock};
+use crate::journal::Journal;
 use crate::stol::{self, HostConfig, RunningStol};
 use stol_host::threading::Settled;
 pub use stol_host::threading::{FromEnv, Threading, Token, WrittenLeaf};
@@ -356,10 +356,7 @@ fn start_named(
         )));
     }
     match journal {
-        Some(file) => {
-            let lock = Lock::take(file)?;
-            stol::start_locked(listener, parts, Journal::open(file)?, config, Some(lock))
-        }
+        Some(file) => stol::start(listener, parts, Journal::open(file)?, config),
         None => stol::start(listener, parts, MemoryStore::new(), config),
     }
 }

@@ -3,7 +3,7 @@
 //! `target_os`, uses `std::os::` or `nix`, or names a signal (point 1).
 //! Test code is not source here: the tests of these four things
 //! (`crates/server/tests/system.rs`) and the tests' one helper that makes
-//! a program (`crates/host/tests/support/program.rs`) each have a part for
+//! a program (`crates/server/tests/support/program.rs`) each have a part for
 //! each system, and the test of point 7 reads every other file. Each
 //! system has a file of its own, with the same items under the same
 //! signatures.
