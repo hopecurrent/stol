@@ -367,6 +367,148 @@ async fn stol_command_start_command_written_as_a_list_is_never_split() -> TestRe
     Ok(())
 }
 
+/// A script that says the arguments it was handed: how many, then each in
+/// brackets.
+const SAYS_ITS_ARGUMENTS: &str = r#"printf '%s:' "$#"; printf '[%s]' "$@""#;
+
+/// Arguments a shell, Windows' own command line or a program's reading of
+/// it could change: quotes, wildcards, what a shell or `cmd` would expand,
+/// nothing at all, a space, backslashes two and three together, a trailing
+/// backslash, and a path of a share on another machine.
+const AS_WRITTEN: [&str; 12] = [
+    "'",
+    "\"",
+    "*",
+    "?",
+    "$HOME",
+    "%PATH%",
+    "",
+    "a b",
+    r"a\\b",
+    r"a\\\b",
+    "a\\",
+    r"\\server\share\x",
+];
+
+/// [`AS_WRITTEN`], and two paths in `scratch`, one with a space in its
+/// name and one without.
+fn arguments(scratch: &Scratch) -> Vec<String> {
+    let paths = [scratch.at("with a space"), scratch.at("spaceless")];
+    AS_WRITTEN
+        .iter()
+        .map(|argument| (*argument).to_string())
+        .chain(paths.iter().map(|path| path.to_string_lossy().into_owned()))
+        .collect()
+}
+
+/// What [`SAYS_ITS_ARGUMENTS`] prints when it is handed `arguments`, each
+/// as it is written.
+fn said_as_written(arguments: &[String]) -> String {
+    let each: String = arguments
+        .iter()
+        .map(|argument| format!("[{argument}]"))
+        .collect();
+    format!("{}:{each}", arguments.len())
+}
+
+/// **`STOL-command`** / **`STOL-verb`.** A line hands what it writes to
+/// `sh` as it is written: each argument, quoted in the line as `sh` quotes,
+/// reaches the script as it is, backslashes and all.
+#[tokio::test]
+async fn stol_command_a_line_hands_each_argument_as_written() -> TestResult {
+    let scratch = Scratch::new("line-arguments")?;
+    let handed = arguments(&scratch);
+    let words: Vec<String> = handed
+        .iter()
+        .map(|argument| format!("'{}'", argument.replace('\'', r"'\''")))
+        .collect();
+    let line = format!("set -- {}; {SAYS_ITS_ARGUMENTS}", words.join(" "));
+
+    let ran = run_line(&line, AMPLE, Vec::new()).await;
+
+    assert_eq!(ran.exited(), Exited::Completed, "{}", ran.said());
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        said_as_written(&handed)
+    );
+    Ok(())
+}
+
+/// **`STOL-command`** / **`STOL-verb`.** A list whose program is `sh`
+/// hands `sh` each item after it as one argument, as it is written.
+#[tokio::test]
+async fn stol_command_a_list_whose_program_is_sh_hands_each_argument_as_written() -> TestResult {
+    let scratch = Scratch::new("sh-arguments")?;
+    let handed = arguments(&scratch);
+    let list: Vec<String> = ["sh", "-c", SAYS_ITS_ARGUMENTS, "sh"]
+        .iter()
+        .map(|item| (*item).to_string())
+        .chain(handed.iter().cloned())
+        .collect();
+
+    let ran = run_list(&list, AMPLE, Vec::new()).await;
+
+    assert_eq!(ran.exited(), Exited::Completed, "{}", ran.said());
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        said_as_written(&handed)
+    );
+    Ok(())
+}
+
+/// **`STOL-command`** / **`STOL-verb`.** A list whose program is a leaf
+/// file, a script made by the tests' one helper, started as a stol starts
+/// a leaf file (decision 0054, point 5), hands it each item after it as
+/// one argument, as it is written.
+#[tokio::test]
+async fn stol_command_a_leaf_file_is_handed_each_argument_as_written() -> TestResult {
+    let scratch = Scratch::new("leaf-arguments")?;
+    scratch.leaf("says", SAYS_ITS_ARGUMENTS)?;
+    let handed = arguments(&scratch);
+    let leaf = scratch.at("leaves").join("says");
+    let list: Vec<String> = std::iter::once(leaf.to_string_lossy().into_owned())
+        .chain(handed.iter().cloned())
+        .collect();
+
+    let ran = run_list(&list, AMPLE, Vec::new()).await;
+
+    assert_eq!(ran.exited(), Exited::Completed, "{}", ran.said());
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        said_as_written(&handed)
+    );
+    Ok(())
+}
+
+/// **`STOL-command`** / **`STOL-verb`.** A list whose program is a program
+/// of this system, the tests' stand-in, hands it each item after it as one
+/// argument, as it is written. The stand-in hands its script exactly what
+/// it was handed, through its environment, so what the script says is
+/// what the stand-in itself received.
+#[tokio::test]
+async fn stol_command_a_program_of_this_system_is_handed_each_argument_as_written() -> TestResult {
+    let scratch = Scratch::new("native-arguments")?;
+    let says = program::on_path(
+        env!("CARGO_BIN_EXE_stand-in"),
+        &scratch.0,
+        "says",
+        SAYS_ITS_ARGUMENTS,
+    )?;
+    let handed = arguments(&scratch);
+    let list: Vec<String> = std::iter::once(says.to_string_lossy().into_owned())
+        .chain(handed.iter().cloned())
+        .collect();
+
+    let ran = run_list(&list, AMPLE, Vec::new()).await;
+
+    assert_eq!(ran.exited(), Exited::Completed, "{}", ran.said());
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        said_as_written(&handed)
+    );
+    Ok(())
+}
+
 /// A store that hands out the same number for every command: two records
 /// placed in the start are each told they started command 7.
 struct OneNumber(MemoryStore<Value>);

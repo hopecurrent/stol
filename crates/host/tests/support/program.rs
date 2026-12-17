@@ -66,13 +66,14 @@ pub const ARGUMENT: &str = "STAND_IN_ARGUMENT_";
 /// (`env!("CARGO_BIN_EXE_stand-in")`), named `name` with this system's
 /// ending for a program. Run, it runs `script` with `sh`, handed its
 /// arguments as `"$@"` and nothing else of its own, on its standard input,
-/// output and error, and ends as the script ends.
+/// output and error, and ends as the script ends. Its path is returned: a
+/// list that names it starts it as it is, a program of this system.
 pub fn on_path(
     stand_in: impl AsRef<Path>,
     folder: impl AsRef<Path>,
     name: &str,
     script: &str,
-) -> io::Result<()> {
+) -> io::Result<PathBuf> {
     let found = folder.as_ref().join(format!("{name}{EXE_SUFFIX}"));
     std::fs::copy(stand_in, &found)?;
     // Each argument is set into `"$@"` from its variable, which is then
@@ -88,7 +89,8 @@ pub fn on_path(
          done\n\
          unset {ARGUMENTS} at\n"
     );
-    std::fs::write(script_of(&found), format!("{arguments}{script}\n"))
+    std::fs::write(script_of(&found), format!("{arguments}{script}\n"))?;
+    Ok(found)
 }
 
 /// The script the stand-in at `program` runs: `<its name>.sh` beside it,
