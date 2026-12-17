@@ -619,8 +619,8 @@ async fn stol_exit_a_list_ends_with_its_status() {
 
 /// **`STOL-exit`.** A line killed outright, as by a signal, crashed: it
 /// was waited for and has a status, which is not success, and it failed.
-/// How a system says that status, a signal on Unix and an exit code on
-/// Windows, is the system's.
+/// How each system says that status, with no code on Unix and with the
+/// code Git's `sh` gives on Windows, is held in `tests/system.rs`.
 #[tokio::test]
 async fn stol_exit_a_line_killed_by_a_signal_failed() {
     let ran = run_line("kill -9 $$", AMPLE, Vec::new()).await;

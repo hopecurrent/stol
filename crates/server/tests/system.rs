@@ -23,17 +23,20 @@
 mod program;
 
 use std::error::Error;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
 use stol_core::Exited;
 use stol_engine::Line;
 use stol_engine::construct::{Command as EngineCommand, Verb};
 use stol_server::command::{DEFAULT_LIMIT, Leaves, Ran, run_line, run_list, unfound};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-type TestResult = Result<(), Box<dyn Error + Send + Sync>>;
+type Failure = Box<dyn Error + Send + Sync>;
+type TestResult = Result<(), Failure>;
 
 /// A folder of its own in the temporary directory, removed when dropped.
 struct Scratch(PathBuf);
@@ -284,6 +287,140 @@ async fn decision_0054_point_2_asked_to_stop_the_program_ends_cleanly() -> TestR
     Ok(())
 }
 
+/// A line that ends its own `sh` outright, `kill -9 $$`, run: what each
+/// system says of how it ended is in that system's part.
+async fn killed() -> Ran {
+    run_line("kill -9 $$", Duration::from_secs(20), Vec::new()).await
+}
+
+/// A weave whose start, `checking`, runs `command`, written in `folder` as
+/// `weave.json`: its path.
+fn checker(folder: &Path, command: &Value) -> std::io::Result<PathBuf> {
+    let weave = json!({
+        "weavecode": 0.1,
+        "start": "checking",
+        "state": {
+            "checking": { "run": command, "move": [{ "completed": "done" }, { "failed": "done" }] },
+            "done": {}
+        }
+    });
+    let path = folder.join("weave.json");
+    std::fs::write(&path, weave.to_string())?;
+    Ok(path)
+}
+
+/// The built binary, started with `args` as a user starts it, with `path`
+/// as its own `PATH` when one is given, never this process's: `None` when
+/// it started and listened, and was then ended; else what it said on its
+/// standard error as it ended without starting.
+async fn refusal(args: &[&OsStr], path: Option<&OsStr>) -> Result<Option<String>, Failure> {
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_stol"));
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    let mut process = command.spawn()?;
+    let stdout = process.stdout.take().ok_or("the binary has no stdout")?;
+    let mut lines = BufReader::new(stdout).lines();
+    let listened = tokio::time::timeout(Duration::from_secs(30), async {
+        while let Some(line) = lines.next_line().await? {
+            if line.contains(" listening on ") {
+                return Ok::<bool, std::io::Error>(true);
+            }
+        }
+        Ok(false)
+    })
+    .await??;
+    if listened {
+        process.kill().await?;
+        return Ok(None);
+    }
+    let output =
+        tokio::time::timeout(Duration::from_secs(30), process.wait_with_output()).await??;
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(!output.status.success(), "{}: {said}", output.status);
+    Ok(Some(said))
+}
+
+/// The built binary started on the weave `weave`, on a free port, as
+/// [`refusal`] starts it.
+async fn refusal_of(weave: &Path, path: Option<&OsStr>) -> Result<Option<String>, Failure> {
+    let args = [weave.as_os_str(), OsStr::new("--port"), OsStr::new("0")];
+    refusal(&args, path).await
+}
+
+/// **`STOL-command`**; decision 0054, point 5. Started as a user starts
+/// it, the built binary refuses a weave whose leaf is a folder where a file
+/// is looked for, and says which and why, on every system.
+#[tokio::test]
+async fn stol_command_the_binary_refuses_a_folder_where_a_leaf_file_is_looked_for() -> TestResult {
+    let scratch = Scratch::new("binary-folder")?;
+    let looked = scratch.at("leaves").join("check");
+    std::fs::create_dir_all(&looked)?;
+    let weave = checker(&scratch.0, &json!("check"))?;
+
+    let said = refusal_of(&weave, None)
+        .await?
+        .ok_or("the binary started")?;
+
+    let why = format!(
+        "state \"checking\": command \"check\": {}: it is not a file",
+        looked.display()
+    );
+    assert!(said.contains(&why), "{said}");
+    Ok(())
+}
+
+/// The dashboard's patience with a stol (`crates/server/src/dash.rs`,
+/// `PATIENCE`).
+const PATIENCE: Duration = Duration::from_secs(2);
+
+/// `stol dash`, watching one stol on a port nothing listens on, asked for
+/// that stol's record `1`: the status it answered, the `error` it gave, and
+/// how long the answer took.
+async fn asked_of_a_closed_port(scratch: &Scratch) -> Result<(u16, String, Duration), Failure> {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")?
+        .local_addr()?
+        .port();
+    let threading = scratch.at("away.json");
+    std::fs::write(
+        &threading,
+        json!({ "weave": "away.json", "port": port }).to_string(),
+    )?;
+    let mut dash = program::stoppable(env!("CARGO_BIN_EXE_stol"))
+        .arg("dash")
+        .arg(&threading)
+        .args(["--port", "0"])
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let stdout = dash.stdout.take().ok_or("dash has no stdout")?;
+    let mut lines = BufReader::new(stdout).lines();
+    let url = loop {
+        let line = lines.next_line().await?.ok_or("dash never listened")?;
+        if let Some(url) = line.strip_prefix("dash listening on ") {
+            break url.to_string();
+        }
+    };
+
+    let asked = Instant::now();
+    let reply = reqwest::get(format!("{url}/stols/0/records/1")).await?;
+    let took = asked.elapsed();
+    let status = reply.status().as_u16();
+    let said: Value = reply.json().await?;
+
+    program::ask_to_stop(&dash).await?;
+    let ended = tokio::time::timeout(Duration::from_secs(20), dash.wait()).await??;
+    assert!(ended.success(), "{ended}");
+    let error = said["error"].as_str().ok_or("no error")?.to_string();
+    Ok((status, error, took))
+}
+
 /// What names a system in Rust: an attribute or macro that asks for one,
 /// and the paths of what only one system has. The wasm `target_arch` of
 /// `stol-worker` is another matter (decision 0054, point 1).
@@ -415,7 +552,74 @@ fn decision_0054_point_7_a_system_named_outside_the_seam_is_said() -> TestResult
 /// What only Unix means.
 #[cfg(unix)]
 mod unix {
-    use super::{Leaves, Line, Scratch, TestResult, checking, unfound};
+    use std::os::unix::fs::PermissionsExt;
+
+    use serde_json::json;
+    use stol_core::Exited;
+    use stol_host::host::End;
+
+    use super::{
+        Leaves, Line, PATIENCE, Scratch, TestResult, asked_of_a_closed_port, checker, checking,
+        killed, refusal_of, unfound,
+    };
+
+    /// **`STOL-exit`**; decision 0054, point 2. On Unix a line killed by a
+    /// signal has a status with no exit code: the signal ended it, and the
+    /// host is told it ended some other way, which failed.
+    #[tokio::test]
+    async fn stol_exit_a_line_killed_by_a_signal_has_no_code() -> TestResult {
+        let ran = killed().await;
+
+        let status = ran.exit.clone()?;
+        assert_eq!(status.code(), None, "{status}");
+        assert_eq!(ran.exited(), Exited::Failed);
+        assert!(matches!(ran.ran().end, End::Otherwise(_)));
+        Ok(())
+    }
+
+    /// Decision 0026, point 5, item 24.13. On Unix a stol's port that
+    /// nothing listens on refuses the dashboard's request at once: the
+    /// dashboard answers 502 and says the connection was refused, before
+    /// its patience runs out.
+    #[tokio::test]
+    async fn dash_says_a_port_nothing_listens_on_refused() -> TestResult {
+        let scratch = Scratch::new("dash-refused")?;
+
+        let (status, error, took) = asked_of_a_closed_port(&scratch).await?;
+
+        assert_eq!(status, 502);
+        assert!(
+            error.starts_with("error sending request for url"),
+            "{error}"
+        );
+        assert!(error.contains("Connection refused"), "{error}");
+        assert!(took < PATIENCE, "{took:?}");
+        Ok(())
+    }
+
+    /// **`STOL-command`**; decision 0054, point 5. On Unix, started as a
+    /// user starts it, the built binary refuses a weave whose leaf file has
+    /// no execute bit, and says which and why.
+    #[tokio::test]
+    async fn stol_command_the_binary_refuses_a_leaf_with_no_execute_bit() -> TestResult {
+        let scratch = Scratch::new("binary-no-bit")?;
+        std::fs::create_dir_all(scratch.at("leaves"))?;
+        let leaf = scratch.at("leaves").join("check");
+        std::fs::write(&leaf, "#!/bin/sh\nexit 0\n")?;
+        std::fs::set_permissions(&leaf, std::fs::Permissions::from_mode(0o644))?;
+        let weave = checker(&scratch.0, &json!("check"))?;
+
+        let said = refusal_of(&weave, None)
+            .await?
+            .ok_or("the binary started")?;
+
+        let why = format!(
+            "state \"checking\": command \"check\": {}: it cannot be run: it is not executable",
+            leaf.display()
+        );
+        assert!(said.contains(&why), "{said}");
+        Ok(())
+    }
 
     /// **`STOL-command`**; decision 0054, point 5. On Unix a file can be
     /// run when it has an execute bit: one with none is refused at the
@@ -471,10 +675,87 @@ mod unix {
 mod windows {
     use std::time::Duration;
 
+    use serde_json::json;
     use stol_core::Exited;
+    use stol_host::host::End;
     use stol_server::command::run_list;
 
-    use super::{Leaves, Line, Scratch, TestResult, checking, unfound};
+    use super::{
+        Leaves, Line, PATIENCE, Scratch, TestResult, asked_of_a_closed_port, checker, checking,
+        killed, refusal_of, unfound,
+    };
+
+    /// **`STOL-exit`**; decision 0054, point 2. Windows has no signals:
+    /// Git's `sh`, ended by `kill -9`, ends with an exit code, the signal's
+    /// number times 256, as its runtime says a process a signal ended. The
+    /// host is told that status, which failed.
+    #[tokio::test]
+    async fn stol_exit_a_line_killed_by_a_signal_ends_with_the_code_sh_gives() -> TestResult {
+        let ran = killed().await;
+
+        let status = ran.exit.clone()?;
+        assert_eq!(status.code(), Some(9 << 8), "{status}");
+        assert_eq!(ran.exited(), Exited::Failed);
+        assert_eq!(ran.ran().end, End::Status(9 << 8));
+        Ok(())
+    }
+
+    /// Decision 0026, point 5, item 24.13. On Windows a port that nothing
+    /// listens on is tried again when it refuses, so the dashboard's
+    /// patience runs out first: it answers 502, says the request timed
+    /// out, and answers no sooner than its patience.
+    #[tokio::test]
+    async fn dash_says_a_port_nothing_listens_on_timed_out() -> TestResult {
+        let scratch = Scratch::new("dash-refused")?;
+
+        let (status, error, took) = asked_of_a_closed_port(&scratch).await?;
+
+        assert_eq!(status, 502);
+        assert!(
+            error.starts_with("error sending request for url"),
+            "{error}"
+        );
+        assert!(error.ends_with("operation timed out"), "{error}");
+        assert!(took >= PATIENCE, "{took:?}");
+        Ok(())
+    }
+
+    /// **`STOL-command`**; decision 0054, points 4 and 5. On Windows a leaf
+    /// file whose name does not end as Windows runs is run by `sh`. Started
+    /// as a user starts it, with a `PATH` of its own that holds no `sh`,
+    /// the built binary refuses such a leaf and says which and why; a
+    /// `.cmd` leaf, which Windows runs, starts. With this process's `PATH`,
+    /// which holds `sh`, the first starts too.
+    #[tokio::test]
+    async fn stol_command_the_binary_with_no_sh_refuses_a_leaf_windows_does_not_run() -> TestResult
+    {
+        let scratch = Scratch::new("binary-no-sh")?;
+        std::fs::create_dir_all(scratch.at("leaves"))?;
+        let no_sh = scratch.at("empty");
+        std::fs::create_dir_all(&no_sh)?;
+        let leaf = scratch.at("leaves").join("check");
+        std::fs::write(&leaf, "exit 0\n")?;
+        std::fs::write(scratch.at("leaves").join("check.cmd"), "@exit /b 0\r\n")?;
+
+        let weave = checker(&scratch.0, &json!("check"))?;
+        let said = refusal_of(&weave, Some(no_sh.as_os_str()))
+            .await?
+            .ok_or("the binary started with no sh")?;
+        let why = format!(
+            "state \"checking\": command \"check\": {}: it cannot be run: it is run by `sh`, \
+             and no `sh` is found on the PATH",
+            leaf.display()
+        );
+        assert!(said.contains(&why), "{said}");
+        let started_with_sh = refusal_of(&weave, None).await?;
+
+        let weave = checker(&scratch.0, &json!(["check.cmd"]))?;
+        let cmd = refusal_of(&weave, Some(no_sh.as_os_str())).await?;
+
+        assert_eq!(started_with_sh, None);
+        assert_eq!(cmd, None);
+        Ok(())
+    }
 
     /// **`STOL-command`**; decision 0054, point 5. On Windows a file can be
     /// run when it is a file: one written with nothing given to it is not

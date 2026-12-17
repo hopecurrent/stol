@@ -308,9 +308,10 @@ async fn a_record_opens_its_log() -> TestResult {
     assert_eq!(status, 404);
     assert_eq!(said["error"], "dash watches no stol 2");
     let (status, said) = dash.get(&format!("/stols/1/records/{bad}")).await?;
-    // Why is what the request met: a port that refuses at once on Unix,
-    // and on Windows, which tries a refused port again, the dashboard's
-    // patience running out first.
+    // Why is what the request met, said as reqwest says a request that
+    // was not sent. What each system meets, a port that refuses at once on
+    // Unix and on Windows the dashboard's patience running out first, is
+    // held in `tests/system.rs`.
     assert_eq!(status, 502);
     assert!(
         said["error"]
