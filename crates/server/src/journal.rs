@@ -27,7 +27,7 @@
 
 use std::{
     fs::{File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::Path,
 };
 
@@ -94,10 +94,12 @@ struct Holding<R> {
 /// on the disk.
 #[derive(Debug)]
 pub struct Journal<R> {
-    /// The file, open for append.
+    /// The file, open to read and write. It is only added to at its end and
+    /// cut back to its last whole line, so it is opened to write, not to
+    /// append: a file opened to append alone cannot be cut on every system.
     file: File,
-    /// The length of the file's whole lines, in bytes: where a failed write
-    /// is cut back to.
+    /// The length of the file's whole lines, in bytes: where the next line
+    /// is written, and where a failed write is cut back to.
     len: u64,
     /// The replay of the file, each post's key the host handed to `step`
     /// among it.
@@ -139,8 +141,10 @@ where
     /// is none, and replay what it holds.
     ///
     /// A tail with no newline is a write a crash cut short: it is removed
-    /// from the file and the store opens without it. The directory the file
-    /// lives in is not created.
+    /// from the file, and the cut is on the disk before anything is written
+    /// after it, so a kill at any point of opening leaves a file that opens
+    /// again. The store opens without it. The directory the file lives in is
+    /// not created.
     ///
     /// # Errors
     ///
@@ -151,8 +155,9 @@ where
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let mut file = OpenOptions::new()
             .read(true)
-            .append(true)
+            .write(true)
             .create(true)
+            .truncate(false)
             .open(path)?;
 
         let mut bytes = Vec::new();
@@ -205,15 +210,20 @@ where
         self.append(line)
     }
 
-    /// Write `line` and flush it to the disk. A write that fails leaves the
-    /// file as it was: it is cut back to its last whole line.
+    /// Write `line` after the file's last whole line and flush it to the
+    /// disk. A write that fails leaves the file as it was: it is cut back to
+    /// its last whole line.
     fn append(&mut self, line: &Wrote<'_, R>) -> io::Result<()> {
         let mut bytes = serde_json::to_vec(line)?;
         bytes.push(b'\n');
 
+        // At `len`, not where the last write stopped: after a failed write
+        // whose cut failed too, this line covers that tail, and what is left
+        // of it past this line's newline has none, so the next open cuts it.
         let written = self
             .file
-            .write_all(&bytes)
+            .seek(SeekFrom::Start(self.len))
+            .and_then(|_| self.file.write_all(&bytes))
             .and_then(|()| self.file.sync_data());
         if let Err(error) = written {
             // Best effort: if the cut fails too, the next open removes a
