@@ -16,6 +16,20 @@
 //! write that never finished, in a step that was never replied to.
 //! [`Journal::open`] cuts that tail off and carries on.
 //!
+//! What is guaranteed of the file, on every system:
+//!
+//! - Each line is written at the end of the file's whole lines, never
+//!   where an earlier write stopped, and flushed to the disk before the
+//!   store says it is written.
+//! - Nothing follows the whole lines when a line is written. A write that
+//!   fails is cut back to them; when that cut fails too, every later write
+//!   tries the cut again first, and fails, writing nothing, until it holds.
+//! - A process that ends while such a cut is pending leaves the failed
+//!   write's bytes at the end of the file. Cut short of its newline, the
+//!   next open removes them; whole, the line is replayed, though the step
+//!   that wrote it was failed: the disk failed to say it was written, not
+//!   that it was not.
+//!
 //! A step is one write ([`Keep::one_write`]): its lines are held while it
 //! runs and written, with the `Idempotency-Key` of the post the step was
 //! handed, as one line: a file cut anywhere in that line holds all of
@@ -211,27 +225,41 @@ where
     }
 
     /// Write `line` after the file's last whole line and flush it to the
-    /// disk. A write that fails leaves the file as it was: it is cut back to
-    /// its last whole line.
+    /// disk.
+    ///
+    /// The file holds nothing past its whole lines when a line is written:
+    /// what a failed write left there is cut off first ([`Journal::cut`]),
+    /// and while it cannot be, the write fails and nothing is written. A
+    /// write that fails is cut back at once, and when that cut fails too,
+    /// it is the next write's to make.
     fn append(&mut self, line: &Wrote<'_, R>) -> io::Result<()> {
         let mut bytes = serde_json::to_vec(line)?;
         bytes.push(b'\n');
 
-        // At `len`, not where the last write stopped: after a failed write
-        // whose cut failed too, this line covers that tail, and what is left
-        // of it past this line's newline has none, so the next open cuts it.
+        self.cut()?;
         let written = self
             .file
             .seek(SeekFrom::Start(self.len))
             .and_then(|_| self.file.write_all(&bytes))
             .and_then(|()| self.file.sync_data());
         if let Err(error) = written {
-            // Best effort: if the cut fails too, the next open removes a
-            // tail with no newline.
-            let _ = self.file.set_len(self.len);
+            // When this cut fails too, the next write tries it again first.
+            let _ = self.cut();
             return Err(error);
         }
         self.len += bytes.len() as u64;
+        Ok(())
+    }
+
+    /// Cut the file back to its whole lines, and flush the cut to the disk,
+    /// when it holds more: the bytes a failed write left past them. The
+    /// cut is pending while the file is longer than its whole lines, which
+    /// the file's own length says.
+    fn cut(&mut self) -> io::Result<()> {
+        if self.file.metadata()?.len() != self.len {
+            self.file.set_len(self.len)?;
+            self.file.sync_data()?;
+        }
         Ok(())
     }
 }
