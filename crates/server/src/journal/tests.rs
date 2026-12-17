@@ -207,9 +207,11 @@ fn ids(journal: &Journal<Value>) -> Vec<String> {
 /// the end of the whole lines a journal read. Another program shortens the
 /// file while a journal holds it, emptying it or cutting it to its first
 /// line, so the file ends before the lines the journal wrote. The next
-/// write fails and says why; it writes nothing, so no `NUL` byte fills
-/// the file up to where the journal's lines ended; the record is not held;
-/// and the file opens afterwards, holding what the other program left.
+/// write fails and says why in words; it writes nothing, so no `NUL` byte
+/// fills the file up to where the journal's lines ended; the record is not
+/// held. The journal stays refused for its life: once the file is as long
+/// as it was again, a write still fails. The file opens afterwards, as it
+/// was put back and as the other program left it.
 #[test]
 fn stol_host_journal_shortened_by_another_program_writes_nothing() -> Result<(), Box<dyn Error>> {
     for (name, lines_left) in [("emptied", 0), ("shortened", 1)] {
@@ -232,24 +234,42 @@ fn stol_host_journal_shortened_by_another_program_writes_nothing() -> Result<(),
 
         let written = journal.save(Held::new("r3", "s", json!({}), 0), None);
         let held = ids(&journal);
-        drop(journal);
         let on_disk = fs::read(&temp.0)?;
-        let opened = Journal::<Value>::open(&temp.0).map(|journal| ids(&journal));
+        // The other program puts the whole lines back.
+        fs::write(&temp.0, &whole)?;
+        let again = journal.save(Held::new("r4", "s", json!({}), 0), None);
+        drop(journal);
+        let put_back = fs::read(&temp.0)?;
+        let opened_put_back = Journal::<Value>::open(&temp.0).map(|journal| ids(&journal));
+        fs::write(&temp.0, &left)?;
+        let opened_left = Journal::<Value>::open(&temp.0).map(|journal| ids(&journal));
 
         let Err(error) = written else {
             return Err(format!("{name}: the write after the file was shortened succeeded").into());
         };
-        assert!(!error.to_string().trim().is_empty(), "{name}: {error:?}");
+        let said = error.to_string();
+        assert!(
+            said.contains("shorter than what this stol wrote"),
+            "{name}: {said}"
+        );
         assert!(!held.contains(&"r3".to_string()), "{name}: {held:?}");
         assert!(!on_disk.contains(&0), "{name}: NUL bytes written");
         assert_eq!(on_disk, left, "{name}");
+        assert!(again.is_err(), "{name}: written once the file was put back");
+        assert_eq!(put_back, whole, "{name}");
+        let both = ["r1", "r2"].map(str::to_string).to_vec();
+        assert_eq!(
+            opened_put_back.map_err(|error| error.to_string()),
+            Ok(both),
+            "{name}"
+        );
         let kept: Vec<String> = ["r1"]
             .iter()
             .take(lines_left)
             .map(|id| id.to_string())
             .collect();
         assert_eq!(
-            opened.map_err(|error| error.to_string()),
+            opened_left.map_err(|error| error.to_string()),
             Ok(kept),
             "{name}"
         );

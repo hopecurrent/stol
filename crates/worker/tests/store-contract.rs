@@ -368,6 +368,11 @@ impl Drop for Files {
     fn drop(&mut self) {
         for path in &self.0 {
             let _ = std::fs::remove_file(path);
+            // The lock file a journal opened by its path makes beside it
+            // (decision 0057).
+            let mut lock = path.as_os_str().to_owned();
+            lock.push(".lock");
+            let _ = std::fs::remove_file(lock);
         }
     }
 }
