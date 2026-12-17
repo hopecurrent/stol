@@ -56,8 +56,9 @@ signals heard, its arguments passed as they are. What changed there, with the re
 
 - The journal is written at the end of its whole lines on every system, not opened to append,
   and a write's cut back that fails is made before any later write, which fails while it cannot
-  be (finding 159). A second stol over the same journal does not start: the file is locked while
-  a journal has it open (plan item 38.3).
+  be (finding 159). A second stol over the same journal does not start: while a stol runs, it
+  holds a lock on a file beside the journal, the journal's name with `.lock` added, and the
+  journal itself is not locked, so any program can read it (plan item 38.3, decision 0057).
 - A command that cannot start because no `sh` is found says so in words.
 - With an `image`, the start and `stol check --host` ask only that a leaf file is there, and no
   longer whether it has an execute bit (decision 0055).
