@@ -3,7 +3,8 @@
 //! decision 0020, point 10, written as decision 0021 says, and the
 //! statement of decision 0046, `say`, with `says`, which defines what it
 //! may say: a fifth part. `event`, `name` and `fields`, which decision 0039
-//! added, are words no longer.
+//! added, are words no longer. `ask`, a call that asks a model, and
+//! `reaches`, the models a weave asks, are words of decision 0058.
 //!
 //! **`STOL-words`** / **`STOL-guard`** / **`STOL-construct`.** Weavecode is
 //! written as JSON, the only form a host reads; the Rust calls in
@@ -18,6 +19,7 @@ use std::error::Error;
 
 use serde_json::Value;
 use stol_core::{Expr, Op};
+use stol_engine::Question;
 use stol_engine::construct::{Stol, StolParts};
 use stol_engine::define::{Weave, minutes};
 
@@ -25,12 +27,15 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 /// The words of the language, part by part (decision 0020, point 10).
 const WORDS: [(&str, &[&str]); 5] = [
-    ("contact", &["start"]),
+    ("contact", &["start", "reaches"]),
     (
         "movement",
         &["state", "move", "go", "when", "otherwise", "after"],
     ),
-    ("commands", &["run", "take", "query", "completed", "failed"]),
+    (
+        "commands",
+        &["run", "take", "query", "ask", "completed", "failed"],
+    ),
     (
         "fields",
         &[
@@ -42,8 +47,9 @@ const WORDS: [(&str, &[&str]); 5] = [
 
 /// Each word, and the Rust calls that write it. `move` is the list of ways
 /// out a state holds: every call on an open state writes into it.
-const CALLS: [(&str, &[&str]); 24] = [
+const CALLS: [(&str, &[&str]); 26] = [
     ("start", &["Weave::start", "State::start"]),
+    ("reaches", &["Weave::reaches"]),
     ("state", &["Weave::state", "State::state", "Exit::state"]),
     ("move", &["State"]),
     ("go", &["Conditioned::go", "State::go"]),
@@ -53,6 +59,7 @@ const CALLS: [(&str, &[&str]); 24] = [
     ("run", &["State::run"]),
     ("take", &["State::take"]),
     ("query", &["State::query", "Expr::query"]),
+    ("ask", &["State::ask"]),
     ("completed", &["State::completed", "Exit::completed"]),
     ("failed", &["State::failed", "Exit::failed"]),
     ("field", &["Expr::field"]),
@@ -112,6 +119,7 @@ fn every_word() -> Weave {
         ]));
     Weave::new()
         .start("received")
+        .reaches(["writer"])
         .says("trace", ["size", "kind"])
         .says("built", ["ruling"])
         .says("refused", Vec::<String>::new())
@@ -136,6 +144,7 @@ fn every_word() -> Weave {
             .take("./build")
         .state("refused")
         .state("stale")
+            .ask("writer", Question::prompt("idea"), "draft")
         .into()
 }
 
@@ -143,6 +152,7 @@ fn every_word() -> Weave {
 const EVERY_WORD: &str = r#"{
     "weavecode": 0.1,
     "start": "received",
+    "reaches": { "models": ["writer"] },
     "says": { "built": ["ruling"], "refused": [], "trace": ["size", "kind"] },
     "state": {
         "received": {
@@ -184,7 +194,7 @@ const EVERY_WORD: &str = r#"{
         },
         "building": { "take": "./build" },
         "refused": {},
-        "stale": {}
+        "stale": { "ask": { "model": "writer", "prompt": "idea", "into": "draft" } }
     }
 }"#;
 
@@ -194,13 +204,15 @@ fn every_word_json() -> Result<Value, serde_json::Error> {
 }
 
 /// Every key of every object in `value`, but the names of the states and
-/// the names under `says`, which are the weave's own.
+/// the names under `says`, which are the weave's own, and the keys inside
+/// `ask` and `reaches`, which are the call's own and read by their own
+/// tests (`tests/ask.rs`, `tests/document.rs`).
 fn keys(value: &Value, found: &mut BTreeSet<String>) {
     match value {
         Value::Object(fields) => {
             for (key, inner) in fields {
                 found.insert(key.clone());
-                if key == "says" {
+                if key == "says" || key == "ask" || key == "reaches" {
                     continue;
                 }
                 if key == "state" {
@@ -366,26 +378,6 @@ fn stol_words_the_reader_reads_exactly_the_words() -> TestResult {
     assert!(
         read(r#"{ "weavecode": 0.1, "start": "a", "state": { "a": { "rests": "finished" } } }"#),
         "rests is not read"
-    );
-
-    // `ask`, on a state, is a call that asks a model in place of a command
-    // (decision 0058, `STOL-ask`): read where a command is, and not yet a
-    // word `STOL-words` lists.
-    assert!(reads.remove("ask"), "ask is not listed");
-    assert!(
-        read(
-            r#"{ "weavecode": 0.1, "start": "a", "state": { "a": { "ask": { "model": "m", "prompt": "p", "into": "i" } } } }"#
-        ),
-        "ask is not read"
-    );
-
-    // `reaches`, at the top, lists the models a weave asks (decision 0058,
-    // `STOL-reaches`): read beside `ask`, and not yet a word `STOL-words`
-    // lists.
-    assert!(reads.remove("reaches"), "reaches is not listed");
-    assert!(
-        read(r#"{ "weavecode": 0.1, "reaches": { "models": ["m"] } }"#),
-        "reaches is not read"
     );
 
     let words: BTreeSet<String> = words().into_iter().map(str::to_string).collect();

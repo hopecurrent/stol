@@ -51,6 +51,9 @@
 >
 > 2026-12-14: §2.11 for decision 0048 (item 37.8): `STOL-test` checks
 > `rests`.
+>
+> 2026-12-18: §2.10 for decision 0058 (findings 174 and 175): `STOL-words`
+> has `ask` and `reaches`.
 
 A stol is a mechanical gate: it consumes records, checks them against a
 declared set of rules, and produces records that become input for other stols.
@@ -480,9 +483,9 @@ and the host MUST NOT be told which record the command is for.
 
 **`STOL-stdin`.** A command MUST be handed the record on its standard input.
 
-**`STOL-words`.** The language MUST have these words and no other: `start`;
-`state`, `move`, `go`, `when`, `otherwise`, `after`; `run`, `take`, `query`,
-`completed`, `failed`; `field`, a comparison (`eq`, `ne`, `lt`, `le`, `gt`,
+**`STOL-words`.** The language MUST have these words and no other: `start`,
+`reaches`; `state`, `move`, `go`, `when`, `otherwise`, `after`; `run`, `take`,
+`query`, `ask`, `completed`, `failed`; `field`, a comparison (`eq`, `ne`, `lt`, `le`, `gt`,
 `ge`), `all`, `any`, `not`; `says`, `say`. `why` and `rests` are no
 words of it: they are keys a weave MAY say that decide nothing, read
 beside `weavecode` (decision 0048). It MUST be written as
