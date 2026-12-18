@@ -226,12 +226,15 @@ pub(crate) fn merged(record: Value, patch: &Map<String, Value>) -> Value {
 }
 
 /// What a step reads of a stol's weave: its table, each state's
-/// command, its start, its timeouts and what its events carry.
+/// command, each state's ask, its start, its timeouts and what its events
+/// carry.
 pub struct Defined<'a, R, P = ()> {
     /// The transitions the stol allows.
     pub table: &'a [Transition<R, P>],
     /// **`STOL-verb`.** Each state's command, at most one for a state.
     pub commands: &'a [Command],
+    /// **`STOL-ask`.** Each state's ask, in a state with no command.
+    pub asks: &'a [Ask],
     /// **`STOL-start`.** The start, where a record sent to no state is
     /// placed, when the stol has one.
     pub start: Option<&'a str>,
@@ -242,13 +245,14 @@ pub struct Defined<'a, R, P = ()> {
 }
 
 impl<'a, R, P> Defined<'a, R, P> {
-    /// A stol that is `table`, has no command and no start, and has no
-    /// timeout.
+    /// A stol that is `table`, has no command, no ask and no start, and has
+    /// no timeout.
     #[must_use]
     pub fn new(table: &'a [Transition<R, P>]) -> Self {
         Self {
             table,
             commands: &[],
+            asks: &[],
             start: None,
             timeouts: &[],
             carry: &carry::NOTHING,
@@ -259,6 +263,13 @@ impl<'a, R, P> Defined<'a, R, P> {
     #[must_use]
     pub fn commanding(mut self, commands: &'a [Command]) -> Self {
         self.commands = commands;
+        self
+    }
+
+    /// **`STOL-ask`.** The same stol, its states asking as `asks` says.
+    #[must_use]
+    pub fn asking(mut self, asks: &'a [Ask]) -> Self {
+        self.asks = asks;
         self
     }
 
@@ -398,8 +409,31 @@ pub(crate) fn came_back(printed: &[u8]) -> Option<Value> {
     one_object(printed).map(Value::Object)
 }
 
+/// **`STOL-ask`.** `held`'s record with what an ask that completed printed
+/// laid over it as a patch is (RFC 7396, [`merged`]): the fields the ask
+/// sets, and every field it does not name as it was. `None` when `printed`
+/// is not one JSON object, or the record it makes is not one of type `R`:
+/// the ask did not do what it says.
+///
+/// # Errors
+///
+/// [`Unwritable`] when `held`'s record cannot be written as JSON.
+pub(crate) fn answered<R>(held: &Held<R>, printed: &[u8]) -> Result<Option<R>, Unwritable>
+where
+    R: Serialize + DeserializeOwned,
+{
+    let Some(patch) = one_object(printed) else {
+        return Ok(None);
+    };
+    let before = serde_json::to_value(held.record()).map_err(|error| Unwritable {
+        record: held.id().to_string(),
+        cause: error.to_string(),
+    })?;
+    Ok(serde_json::from_value(merged(before, &patch)).ok())
+}
+
 /// The fields of the one JSON object `printed` is, when it is one: what
-/// [`taken`] and [`came_back`] share.
+/// [`taken`], [`came_back`] and [`answered`] share.
 fn one_object(printed: &[u8]) -> Option<Map<String, Value>> {
     match serde_json::from_slice(printed) {
         Ok(Value::Object(fields)) => Some(fields),
@@ -434,6 +468,11 @@ pub struct RecordStep<R> {
     /// `None`: [`Engine::step`](crate::Engine::step) takes a number from
     /// the store and sets it on both.
     pub started: Option<Started>,
+    /// **`STOL-ask`.** The ask the record's move made: set when it moved
+    /// into a state that asks. As [`started`](Self::started), its
+    /// [`number`](Asked::number) is 0 here, and the step that holds the
+    /// store gives it one, kept on the record as a command's is.
+    pub asked: Option<Asked>,
 }
 
 /// **`STOL-verb`** / **`STOL-effects`.** A command for the host to start: a
@@ -490,6 +529,37 @@ pub struct Asked {
     /// host to read what is asked from. The state is not written into it,
     /// as for [`Started::record`].
     pub record: Value,
+}
+
+impl Asked {
+    /// The ask of `state`, when `stol` gives it one, made for the stay
+    /// `held` began when it entered `state`. Its number is 0 until whoever
+    /// holds the store gives it one.
+    ///
+    /// # Errors
+    ///
+    /// [`Unwritable`] when `state` asks and `held`'s record cannot be
+    /// written as JSON.
+    pub(crate) fn of<R: Serialize, P>(
+        stol: &Defined<'_, R, P>,
+        state: &str,
+        held: &Held<R>,
+    ) -> Result<Option<Self>, Unwritable> {
+        let Some(ask) = stol.asks.iter().find(|ask| ask.state == state) else {
+            return Ok(None);
+        };
+        let record = serde_json::to_value(held.record()).map_err(|error| Unwritable {
+            record: held.id().to_string(),
+            cause: error.to_string(),
+        })?;
+        Ok(Some(Self {
+            number: 0,
+            id: held.id().to_string(),
+            state: state.to_string(),
+            ask: ask.clone(),
+            record,
+        }))
+    }
 }
 
 impl Started {
@@ -557,7 +627,9 @@ pub(crate) fn wake_of<R>(stol: &Defined<'_, R>, held: &Held<R>, now: u64) -> Opt
 ///
 /// **`STOL-verb`.** A record that moves into a state with a command starts
 /// it: the step says so as [`RecordStep::started`], for the stay begun at
-/// `now`. Nothing is run here.
+/// `now`. Nothing is run here. **`STOL-ask`.** One that moves into a state
+/// that asks makes the ask, said as [`RecordStep::asked`]. Nothing is asked
+/// here.
 ///
 /// The result is the record after, the command it started, and when it
 /// next needs looking at.
@@ -664,6 +736,7 @@ where
             row: None,
             gone: false,
             started: None,
+            asked: None,
         });
     };
     let new_state = way.to.clone();
@@ -674,8 +747,10 @@ where
     // The command of the stay left is done with: an ending reported for it
     // finds no record.
     held.command = None;
-    // Entering a state with a command starts it, for the stay begun here.
+    // Entering a state with a command starts it, and entering one that
+    // asks makes the ask, for the stay begun here.
     let started = Started::of(stol, &new_state, &held)?;
+    let asked = Asked::of(stol, &new_state, &held)?;
     Ok(RecordStep {
         wake: wake_of(stol, &held, now),
         held,
@@ -684,5 +759,6 @@ where
         row: Some(index),
         gone: false,
         started,
+        asked,
     })
 }
