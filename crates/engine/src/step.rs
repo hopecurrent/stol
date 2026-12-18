@@ -50,7 +50,7 @@ use crate::record::{
 };
 use crate::store::Store;
 
-pub use crate::record::Started;
+pub use crate::record::{Asked, Started};
 
 /// **`STOL-exit`.** What the host says of a command it started: which one,
 /// by its number, and how it ended.
@@ -270,6 +270,10 @@ pub struct Stepped {
     /// None is a record, and none is kept. Each has a number the store has
     /// not handed out before, which the host passes back in its [`Ended`].
     pub started: Vec<Started>,
+    /// **`STOL-ask`** / **`STOL-effects`.** The asks the host is to make,
+    /// as [`started`](Self::started) says the commands: one for each record
+    /// that entered a state that asks. No step makes one yet: it is empty.
+    pub asked: Vec<Asked>,
     /// An outcome for each arrival, in the order the arrivals were given.
     pub outcomes: Vec<Outcome>,
     /// Every move the step made, in the order it made them: an arrival's
@@ -602,6 +606,7 @@ where
 
         Ok(Stepped {
             started,
+            asked: Vec::new(),
             outcomes,
             moved,
             gone,
@@ -687,6 +692,7 @@ where
     fn nothing_else(&self) -> Result<Stepped, StepError<S::Error>> {
         Ok(Stepped {
             started: Vec::new(),
+            asked: Vec::new(),
             outcomes: Vec::new(),
             moved: Vec::new(),
             gone: Vec::new(),

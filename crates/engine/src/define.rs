@@ -173,7 +173,8 @@ use std::collections::BTreeMap;
 
 use crate::carry::{Carry, Say};
 use crate::construct::{
-    Command, ConstructionError, Line, StolParts, Timeout, Verb, check_table_and_commands,
+    Ask, Command, ConstructionError, Line, Question, StolParts, Timeout, Verb,
+    check_table_and_commands,
 };
 
 mod document;
@@ -362,6 +363,8 @@ pub struct Weave {
     ways: Vec<WayOut>,
     /// **`STOL-verb`.** Each state's command, in the order written.
     commands: Vec<Command>,
+    /// **`STOL-ask`.** Each state's ask, in the order written.
+    asks: Vec<Ask>,
     /// Each name the weave may say and the fields it is said with, as
     /// `says` at its top defines them; `trace` the fields of the six
     /// (decision 0046).
@@ -561,7 +564,7 @@ impl Weave {
                     _ => None,
                 })
                 .collect();
-            let rows = check_table_and_commands(&table, &self.commands, &timeouts);
+            let rows = check_table_and_commands(&table, &self.commands, &self.asks, &timeouts);
             errors.extend(rows.into_iter().filter(|error| {
                 !matches!(error, ConstructionError::DeadRow { row, .. } if dead.contains(row))
             }));
@@ -579,6 +582,7 @@ impl Weave {
             states,
             timeouts,
             commands: self.commands,
+            asks: self.asks,
             carry: Carry {
                 fields: self.says.get(TRACE).cloned().unwrap_or_default(),
                 ways: self
@@ -658,6 +662,13 @@ impl Weave {
     #[must_use]
     pub fn command(&self, state: &str) -> Option<&Command> {
         self.commands.iter().find(|command| command.state == state)
+    }
+
+    /// **`STOL-ask`.** The ask of `state`, when the weave writes one: the
+    /// first, when it writes two.
+    #[must_use]
+    pub fn ask(&self, state: &str) -> Option<&Ask> {
+        self.asks.iter().find(|ask| ask.state == state)
     }
 
     /// Every fault but having no start, in the order
@@ -876,6 +887,46 @@ impl State<false> {
             verb,
             line,
         });
+        self
+    }
+
+    /// **`STOL-ask`.** `"ask": { "model": model, ..., "into": into }`: the
+    /// state asks the model the threading binds to the name `model` what
+    /// `question` reads from the record, and the reply's text is laid over
+    /// the record under `into` when the ask completed. It runs no program;
+    /// `completed` and `failed` may follow it, as after a command.
+    #[must_use]
+    pub fn ask(
+        mut self,
+        model: impl Into<String>,
+        question: Question,
+        into: impl Into<String>,
+    ) -> Self {
+        self.weave.asks.push(Ask {
+            state: self.name.clone(),
+            model: model.into(),
+            question,
+            into: into.into(),
+            usage: None,
+        });
+        self
+    }
+
+    /// **`STOL-ask`.** `"usage": field` in the state's ask: the reply's
+    /// `usage` is laid over the record under `field` when the ask
+    /// completed. Written before [`ask`](State::ask), or in a state with
+    /// none, it is not kept: there is no ask to hold it.
+    #[must_use]
+    pub fn usage(mut self, field: impl Into<String>) -> Self {
+        if let Some(ask) = self
+            .weave
+            .asks
+            .iter_mut()
+            .rev()
+            .find(|ask| ask.state == self.name)
+        {
+            ask.usage = Some(field.into());
+        }
         self
     }
 }

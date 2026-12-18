@@ -29,9 +29,9 @@ pub mod step;
 pub mod store;
 
 pub use carry::{Carried, Carry, Say};
-pub use construct::{Command, Line, Verb};
+pub use construct::{Ask, Command, Line, Question, Verb};
 pub use define::Rests;
-pub use record::{Arrival, Defined, Held, RecordStep, Started, Unreadable, Unwritable};
+pub use record::{Arrival, Asked, Defined, Held, RecordStep, Started, Unreadable, Unwritable};
 pub use record::{place, step_after, step_record};
 pub use step::{Ended, Engine, Gone, Moved, Outcome, Reason, Shown, StepError, Stepped};
 pub use store::{MemoryStore, Store};

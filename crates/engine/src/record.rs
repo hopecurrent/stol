@@ -26,7 +26,7 @@ use serde_json::{Map, Value};
 use stol_core::{Exited, Opened, Times, Transition, WayOut, open_row, way_out};
 
 use crate::carry::{self, Carry};
-use crate::construct::{Command, Line, Timeout, Verb};
+use crate::construct::{Ask, Command, Line, Timeout, Verb};
 use crate::failure::FailureKind;
 use crate::step::Reason;
 
@@ -465,6 +465,30 @@ pub struct Started {
     /// host to hand the command. The state is not written into it: it is
     /// beside it, in [`state`](Self::state), and a `state` field the record
     /// has is its own (decision 0025, point 8).
+    pub record: Value,
+}
+
+/// **`STOL-ask`** / **`STOL-effects`.** An ask for the host to make: a
+/// record entered a state that asks a model. As with [`Started`], the
+/// engine performs nothing; this says what the host is to do, and is not a
+/// record: it is not kept, and not served.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Asked {
+    /// **`STOL-ask-ends`.** The ask's number, handed out and read back as a
+    /// command's [`number`](Started::number) is: how the ask ends counts for
+    /// the stay that made it, and for no other.
+    pub number: u64,
+    /// The ID of the record the ask is for, so a host can say which record
+    /// its events are of.
+    pub id: String,
+    /// The state whose ask this is: the one the record entered, and stays
+    /// in while the ask is made.
+    pub state: String,
+    /// The ask, as the state gives it.
+    pub ask: Ask,
+    /// The record as it stands in the state it entered, as JSON, for the
+    /// host to read what is asked from. The state is not written into it,
+    /// as for [`Started::record`].
     pub record: Value,
 }
 

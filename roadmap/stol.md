@@ -1335,7 +1335,7 @@ item's, so the items that write them run at once. A function that nothing calls 
 `#[expect(dead_code, reason = "…")]` naming the item that calls it, and that item removes
 the line.
 
-- [ ] **40.1** — The contract. `specs/stol.md` says `STOL-ask`, `STOL-ask-ends`,
+- [x] **40.1** — The contract. `specs/stol.md` says `STOL-ask`, `STOL-ask-ends`,
   `STOL-reaches`, `STOL-ask-stand-in`, `STOL-ask-body` and `STOL-ask-recorded`. The engine has
   `Ask`, the builder writes one on a state, a built stol lists its asks, and a step says each
   ask to make, `Asked`, in a list that stays empty. `stol-host` has the module `ask`: `Model`
