@@ -1359,11 +1359,12 @@ the line.
   The first recordings, from a local Ollama: a plain answer, a thinking model with `reasoning`,
   one cut at its cap, and a 404 for a model not pulled. Touches the new files, the host's
   `Cargo.toml` and `Cargo.lock` (a JSON Schema crate for tests). Nothing of 40.1. Size XS.
-- [ ] **40.5** — A threading's `models`: each name with `url` and `model` (a string or
+- [x] **40.5** — A threading's `models`: each name with `url` and `model` (a string or
   `{ "env": "NAME" }`), `key` (only a variable), `limit` (a command's when left out),
   `service` (one of three, or none), and `body` (an object, kept as written); any other key
   refused; a key's variable that is not set stops the start. In
-  `crates/host/src/threading.rs`. Blocked by 40.1. Size XS.
+  `crates/host/src/threading.rs`. Brief: `design/work/40.5-a-threadings-models.md`. Blocked by
+  40.1. Size XS.
 - [ ] **40.6** — The request, with no IO: `POST` to the model's address, `Content-Type`, and
   `Authorization` only with a key; the body `model`, `messages` from the record, and
   `"stream": false`, with `body` laid over as a merge patch; or `unasked` when the record lacks

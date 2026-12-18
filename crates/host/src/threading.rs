@@ -13,11 +13,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::{Deserialize, Deserializer};
+use serde_json::{Map, Value};
 
 use stol_engine::define::read_duration;
 
 use stol_engine::Line;
 
+use crate::ask::{Model, ModelValue, Service};
 use crate::event::{self, Event, Kind, LOG_KEEP};
 
 /// How long a command may run when its leaf writes no limit: thirty minutes.
@@ -420,6 +422,15 @@ pub struct Threading {
     /// command (decision 0045).
     #[serde(default, deserialize_with = "deserialize_variables")]
     pub variables: Vec<String>,
+    /// **`STOL-ask`.** Each model the threading binds, by the name a
+    /// weave's `ask` names it with (decision 0058, point 14; decision 0059,
+    /// point 9): none when it binds none. Each says `url` and `model`, a
+    /// string or `{ "env": "NAME" }`; `key`, only a variable; `limit`, a
+    /// command's [`DEFAULT_LIMIT`] when left out; `service`, one of three or
+    /// none; and `body`, an object kept as written. Any other key is
+    /// refused.
+    #[serde(default, deserialize_with = "deserialize_models")]
+    pub models: BTreeMap<String, Model>,
     /// The key the weave was named under before the sweep of names
     /// (decision 0025, point 13): known, so that it is refused in words.
     /// A document that is read never holds it.
@@ -494,6 +505,11 @@ impl Threading {
             } else {
                 self.variables
             },
+            models: if self.models.is_empty() {
+                under.models
+            } else {
+                self.models
+            },
             old_loom: None,
             old_draft: None,
             schema: None,
@@ -507,6 +523,237 @@ impl Threading {
     pub fn log_keep(&self) -> usize {
         self.log_keep.unwrap_or(LOG_KEEP)
     }
+
+    /// **`STOL-ask`.** Each model the threading binds, as a host asks it,
+    /// its variables read by `lookup` ([`SettledModel`]). The start reads
+    /// them, so a variable named and not set stops it (decision 0058,
+    /// point 15).
+    ///
+    /// # Errors
+    ///
+    /// The first model, in name order, whose address, name or key names a
+    /// variable `lookup` finds no value in, or one set to nothing, said as
+    /// `model <name>: <why>`.
+    pub fn settled_models(
+        &self,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Result<BTreeMap<String, SettledModel>, String> {
+        self.models
+            .iter()
+            .map(|(name, model)| {
+                settle_model(model, &lookup)
+                    .map(|settled| (name.clone(), settled))
+                    .map_err(|why| format!("model {name}: {why}"))
+            })
+            .collect()
+    }
+}
+
+/// **`STOL-ask`.** A model as a host asks it ([`Threading::settled_models`]):
+/// as the threading bound it, with its address, its name and its key read.
+/// Its `Debug` never says the address or the key: either may be read from a
+/// variable (decision 0031).
+#[derive(Clone, PartialEq, Eq)]
+pub struct SettledModel {
+    /// The whole address of the chat-completions endpoint, read.
+    pub url: String,
+    /// The service's own name for the model, read.
+    pub model: String,
+    /// The key, read; none for a model bound with no `key`.
+    pub key: Option<String>,
+    /// How long an answer is waited for.
+    pub limit: Duration,
+    /// The service the model is, when the threading says one.
+    pub service: Option<Service>,
+    /// What the request carries beyond what stol writes, as written.
+    pub body: Map<String, Value>,
+}
+
+impl std::fmt::Debug for SettledModel {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SettledModel")
+            .field("url", &"..")
+            .field("model", &self.model)
+            .field("key", &self.key.as_ref().map(|_| ".."))
+            .field("limit", &self.limit)
+            .field("service", &self.service)
+            .field("body", &self.body)
+            .finish()
+    }
+}
+
+/// `model` with each variable read by `lookup`. A variable not set, or
+/// set to nothing, is an error: an address named and not there is never
+/// asked, and a key named and not there is never read as no key (decision
+/// 0058, point 15, as [`FromEnv::value`] reads a token's).
+fn settle_model(
+    model: &Model,
+    lookup: &impl Fn(&str) -> Option<String>,
+) -> Result<SettledModel, String> {
+    let url = match &model.url {
+        UrlValue::Text(url) => url.clone(),
+        UrlValue::Env(env) => env.value(lookup, "the address")?,
+    };
+    let name = match &model.model {
+        ModelValue::Text(name) => name.clone(),
+        ModelValue::Env(env) => env.value(lookup, "the model's name")?,
+    };
+    let key = model
+        .key
+        .as_ref()
+        .map(|env| env.value(lookup, "the key"))
+        .transpose()?;
+    Ok(SettledModel {
+        url,
+        model: name,
+        key,
+        limit: model.limit,
+        service: model.service,
+        body: model.body.clone(),
+    })
+}
+
+/// A model as a threading writes it, before it is read as one. A key it
+/// does not know is an error that lists the six (decision 0059, point 9).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WrittenModel {
+    #[serde(default)]
+    url: Option<Value>,
+    #[serde(default)]
+    model: Option<Value>,
+    #[serde(default)]
+    key: Option<Value>,
+    #[serde(default, deserialize_with = "deserialize_duration")]
+    limit: Option<Duration>,
+    #[serde(default)]
+    service: Option<Value>,
+    #[serde(default)]
+    body: Option<Value>,
+}
+
+/// **`STOL-ask`.** Read a threading's `models`: for each name, an object
+/// with
+///
+/// - `url`, required: the whole address of the chat-completions endpoint,
+///   to which stol adds nothing, a string or `{ "env": "NAME" }` (decision
+///   0058, point 14);
+/// - `model`, required: the service's own name for the model, a string or
+///   `{ "env": "NAME" }` (decision 0058, point 14);
+/// - `key`: only `{ "env": "NAME" }`, as a secret is never written in a
+///   threading (decision 0058, point 14; decision 0025); left out, the
+///   model is asked with no key (point 15);
+/// - `limit`: a length of time, a command's [`DEFAULT_LIMIT`] when left
+///   out (decision 0058, point 16);
+/// - `service`: `openrouter`, `ollama` or `llama.cpp`; left out, the
+///   specification alone (decision 0059, point 9);
+/// - `body`: a JSON object, kept as written, laid over the request's body
+///   as a merge patch (decision 0059, point 9; RFC 7396). Which names it
+///   may hold is checked at the start, not here (plan item 40.12).
+///
+/// Any other key, or a value of another kind, is an error that names the
+/// model.
+fn deserialize_models<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, Model>, D::Error> {
+    BTreeMap::<String, Value>::deserialize(deserializer)?
+        .into_iter()
+        .map(|(name, written)| {
+            read_model(written)
+                .map(|model| (name.clone(), model))
+                .map_err(|why| serde::de::Error::custom(format!("model {name}: {why}")))
+        })
+        .collect()
+}
+
+/// One model of `models`, as [`deserialize_models`] reads it.
+fn read_model(written: Value) -> Result<Model, String> {
+    let written: WrittenModel =
+        serde_json::from_value(written).map_err(|error| error.to_string())?;
+    let url = match written.url {
+        Some(url) => text_or_env(url, "\"url\"")?,
+        None => return Err("a model names its \"url\", the chat-completions address".to_string()),
+    };
+    let model = match written.model {
+        Some(model) => text_or_env(model, "\"model\"")?,
+        None => return Err("a model names its \"model\", the service's name for it".to_string()),
+    };
+    let key = written
+        .key
+        .map(|key| {
+            variable(key).ok_or_else(|| {
+                "a model's \"key\" is only { \"env\": \"NAME\" }: a key is never written in a threading"
+                    .to_string()
+            })
+        })
+        .transpose()?;
+    let service = written.service.map(read_service).transpose()?;
+    let body = match written.body {
+        None => Map::new(),
+        Some(Value::Object(body)) => body,
+        Some(_) => {
+            return Err(
+                "a model's \"body\" is a JSON object, laid over the request's body".to_string(),
+            );
+        }
+    };
+    Ok(Model {
+        url: match url {
+            Ok(text) => UrlValue::Text(text),
+            Err(env) => UrlValue::Env(env),
+        },
+        model: match model {
+            Ok(text) => ModelValue::Text(text),
+            Err(env) => ModelValue::Env(env),
+        },
+        key,
+        limit: written.limit.unwrap_or(DEFAULT_LIMIT),
+        service,
+        body,
+    })
+}
+
+/// A value written as a string, or as `{ "env": "NAME" }` for a variable
+/// that holds it: `Ok` the string, `Err` the variable.
+fn text_or_env(value: Value, what: &str) -> Result<Result<String, FromEnv>, String> {
+    if let Value::String(text) = value {
+        return Ok(Ok(text));
+    }
+    variable(value)
+        .map(Err)
+        .ok_or_else(|| format!("a model's {what} is a string, or {{ \"env\": \"NAME\" }}"))
+}
+
+/// The variable `{ "env": "NAME" }` names, when `value` is that object
+/// and nothing else: a list is not read as one, as serde would read it.
+fn variable(value: Value) -> Option<FromEnv> {
+    match value {
+        Value::Object(_) => serde_json::from_value(value).ok(),
+        _ => None,
+    }
+}
+
+/// The service a model's `service` names: one of [`Service::ALL`], by its
+/// word (decision 0059, point 9).
+fn read_service(value: Value) -> Result<Service, String> {
+    let words: Vec<String> = Service::ALL
+        .iter()
+        .map(|service| format!("{:?}", service.word()))
+        .collect();
+    let refused = || {
+        format!(
+            "a model's \"service\" is one of {}, or left out for the specification alone",
+            words.join(", ")
+        )
+    };
+    let Value::String(word) = value else {
+        return Err(refused());
+    };
+    Service::ALL
+        .into_iter()
+        .find(|service| service.word() == word)
+        .ok_or_else(refused)
 }
 
 /// The value under `loom`, refused: the key is `weave` now.
