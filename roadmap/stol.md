@@ -1392,11 +1392,12 @@ the line.
   other key refused; an `ask` of a name it does not list is `ask-not-reached`, placed at the
   ask. Brief:
   `design/work/40.11-the-engine-reads-reaches.md`. Blocked by 40.2. Size XS.
-- [ ] **40.12** — `body` checked (0059, point 11): each key a property of
+- [x] **40.12** — `body` checked (0059, point 11): each key a property of
   `CreateChatCompletionRequest` at the pin, or an extension the note lists for the model's
   `service`; the ten keys `body` may not write refused; any other key stops the start
   (`STOL-ask-body`). The lists in `crates/host/src/ask/spec.rs`, the check in
-  `crates/host/src/threading.rs`. Blocked by 40.5. Size XS.
+  `crates/host/src/threading.rs`. Brief: `design/work/40.12-a-body-is-checked.md`. Blocked by
+  40.5. Size XS.
 - [x] **40.13** — `stol graph` draws a state that asks with `ask <model>` under its name, in
   each format. Brief: `design/work/40.13-graph-draws-a-state-that-asks.md`. Blocked by 40.2.
   Size XXS.

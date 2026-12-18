@@ -248,3 +248,165 @@ fn stol_ask_a_models_variable_not_set_stops_the_start() -> Result<(), String> {
     assert!(error.contains("MODEL_KEY is not set"), "{error}");
     Ok(())
 }
+
+/// A threading of one model `m`, its `service` written when there is one,
+/// and `body` holding the one name `name`.
+fn with_body(service: Option<Service>, name: &str) -> String {
+    let service = service.map_or_else(String::new, |service| {
+        format!(r#""service": {:?}, "#, service.word())
+    });
+    format!(r#"{{ "m": {{ "url": "u", "model": "m", {service}"body": {{ {name:?}: 1 }} }} }}"#)
+}
+
+/// The services, and none for the specification alone.
+fn every_service() -> [Option<Service>; 4] {
+    [
+        None,
+        Some(Service::OpenRouter),
+        Some(Service::Ollama),
+        Some(Service::LlamaCpp),
+    ]
+}
+
+/// The properties of `CreateChatCompletionRequest` in the tests' copy of
+/// the pinned schemas (R1), with those it takes in through `allOf`.
+fn pinned_request() -> Result<std::collections::BTreeSet<String>, String> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/spec/chat-completions.schemas.json"
+    );
+    let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let file: serde_json::Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+    let all = file
+        .pointer("/components/schemas")
+        .and_then(serde_json::Value::as_object)
+        .ok_or("no components.schemas")?;
+    let mut names = std::collections::BTreeSet::new();
+    let mut open = vec![all.get("CreateChatCompletionRequest").ok_or("no request")?];
+    while let Some(schema) = open.pop() {
+        if let Some(name) = schema
+            .get("$ref")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|reference| reference.rsplit('/').next())
+        {
+            open.extend(all.get(name));
+        }
+        if let Some(parts) = schema.get("allOf").and_then(serde_json::Value::as_array) {
+            open.extend(parts);
+        }
+        if let Some(own) = schema
+            .get("properties")
+            .and_then(serde_json::Value::as_object)
+        {
+            names.extend(own.keys().cloned());
+        }
+    }
+    Ok(names)
+}
+
+/// The ten names a `body` may not write (decision 0059, point 11).
+const REFUSED: [&str; 10] = [
+    "model",
+    "messages",
+    "stream",
+    "stream_options",
+    "n",
+    "tools",
+    "tool_choice",
+    "functions",
+    "function_call",
+    "parallel_tool_calls",
+];
+
+/// **`STOL-ask-body`.** Decision 0059, point 11: each property of the
+/// pinned request schema a `body` may write is read, with any service or
+/// none (R1).
+#[test]
+fn stol_ask_body_each_property_of_the_pinned_request_is_read() -> Result<(), String> {
+    let names = pinned_request()?;
+    assert_eq!(names.len(), 37, "{names:?}");
+    for name in names
+        .iter()
+        .filter(|name| !REFUSED.contains(&name.as_str()))
+    {
+        for service in every_service() {
+            models(&with_body(service, name)).map_err(|error| format!("{name}: {error}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// **`STOL-ask-body`.** Decision 0059, point 11: the ten names stol keeps
+/// for itself, each a property of the request, are refused for every
+/// service, in words that name the one written.
+#[test]
+fn stol_ask_body_the_ten_names_stol_writes_are_refused() -> Result<(), String> {
+    let pinned = pinned_request()?;
+    for name in REFUSED {
+        assert!(pinned.contains(name), "{name}");
+        for service in every_service() {
+            let error = refused(&with_body(service, name));
+            assert!(
+                error.contains(&format!(
+                    "model m: a model's \"body\" may not write {name:?}: stol writes \"model\" and \"messages\""
+                )),
+                "{name}: {error}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// **`STOL-ask-body`.** Decision 0059, points 9 and 11: an extension the
+/// note lists is read for its service, and refused for a model of another
+/// service, or of none (R7, R8, R9).
+#[test]
+fn stol_ask_body_an_extension_is_read_only_for_its_service() -> Result<(), String> {
+    for (name, theirs) in [
+        ("provider", &[Service::OpenRouter][..]), // R7 routing
+        ("models", &[Service::OpenRouter]),       // R7 fallbacks
+        ("plugins", &[Service::OpenRouter]),      // R7 overview
+        ("session_id", &[Service::OpenRouter]),   // R7
+        ("reasoning", &[Service::OpenRouter, Service::Ollama]), // R7 reasoning, R8
+        ("keep_alive", &[Service::Ollama]),       // R8 `openai.go`
+        ("reasoning_format", &[Service::LlamaCpp]), // R9
+        ("chat_template_kwargs", &[Service::LlamaCpp]), // R9
+    ] {
+        for service in every_service() {
+            let json = with_body(service, name);
+            if service.is_some_and(|service| theirs.contains(&service)) {
+                models(&json).map_err(|error| format!("{name}: {error}"))?;
+                continue;
+            }
+            let error = refused(&json);
+            let of = service.map_or_else(
+                || "and the model names no \"service\"".to_string(),
+                |service| format!("nor an extension of {service}"),
+            );
+            assert!(
+                error.contains(&format!(
+                    "model m: a model's \"body\" names {name:?}, which is not a property of the specification's request, {of}"
+                )),
+                "{name}, {service:?}: {error}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// **`STOL-ask-body`.** A name neither the specification nor a named
+/// service defines stops the start, for every service: `top_k`, which LM
+/// Studio reads and the note does not follow, and Ollama's `num_ctx`, which
+/// its `/v1` cannot set (the note).
+#[test]
+fn stol_ask_body_a_name_no_reference_defines_is_refused() {
+    for name in ["top_k", "num_ctx", "Temperature", ""] {
+        for service in every_service() {
+            let error = refused(&with_body(service, name));
+            assert!(
+                error.contains(&format!("model m: a model's \"body\" names {name:?}")),
+                "{name:?}, {service:?}: {error}"
+            );
+        }
+    }
+}

@@ -19,7 +19,7 @@ use stol_engine::define::read_duration;
 
 use stol_engine::Line;
 
-use crate::ask::{Model, ModelValue, Service};
+use crate::ask::{Model, ModelValue, Service, spec};
 use crate::event::{self, Event, Kind, LOG_KEEP};
 
 /// How long a command may run when its leaf writes no limit: thirty minutes.
@@ -649,8 +649,8 @@ struct WrittenModel {
 /// - `service`: `openrouter`, `ollama` or `llama.cpp`; left out, the
 ///   specification alone (decision 0059, point 9);
 /// - `body`: a JSON object, kept as written, laid over the request's body
-///   as a merge patch (decision 0059, point 9; RFC 7396). Which names it
-///   may hold is checked at the start, not here (plan item 40.12).
+///   as a merge patch (decision 0059, point 9; RFC 7396), each of its
+///   names one [`check_body`] lets through (decision 0059, point 11).
 ///
 /// Any other key, or a value of another kind, is an error that names the
 /// model.
@@ -698,6 +698,7 @@ fn read_model(written: Value) -> Result<Model, String> {
             );
         }
     };
+    check_body(&body, service)?;
     Ok(Model {
         url: match url {
             Ok(text) => UrlValue::Text(text),
@@ -712,6 +713,36 @@ fn read_model(written: Value) -> Result<Model, String> {
         service,
         body,
     })
+}
+
+/// **`STOL-ask-body`.** Each name of a model's `body` is a property of the
+/// specification's request at the pin (R1), or an extension the note lists
+/// for the model's `service` (R7, R8, R9); and none is one of the ten stol
+/// keeps for itself (decision 0059, point 11). Any other name is an error,
+/// so the threading is not read and the start stops. The names are
+/// checked, not their values: a service answers a bad value with a 400.
+fn check_body(body: &Map<String, Value>, service: Option<Service>) -> Result<(), String> {
+    for name in body.keys().map(String::as_str) {
+        if spec::REFUSED.contains(&name) {
+            return Err(format!(
+                "a model's \"body\" may not write {name:?}: stol writes \"model\" and \"messages\", \
+                 and reads one text reply"
+            ));
+        }
+        let extension = service.is_some_and(|service| spec::extensions(service).contains(&name));
+        if spec::REQUEST.contains(&name) || extension {
+            continue;
+        }
+        let of = service.map_or_else(
+            || "and the model names no \"service\" whose extension it could be".to_string(),
+            |service| format!("nor an extension of {service}"),
+        );
+        return Err(format!(
+            "a model's \"body\" names {name:?}, which is not a property of the specification's \
+             request, {of}"
+        ));
+    }
+    Ok(())
 }
 
 /// A value written as a string, or as `{ "env": "NAME" }` for a variable
