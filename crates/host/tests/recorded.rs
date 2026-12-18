@@ -68,11 +68,9 @@ struct Extension {
     name: &'static str,
     /// The service it belongs to: the folder of the files that name it.
     service: &'static str,
-    /// The note's row for it, as the note writes it; `None` when the note
-    /// has no row yet, and `why` says what the reply showed.
-    row: Option<&'static str>,
-    /// What a reply showed that the note's table does not say.
-    why: &'static str,
+    /// The start of the note's row for it, as the note writes it: the test
+    /// fails when the note has no such row.
+    row: &'static str,
     /// The schema failures it accounts for: the place in the body, with
     /// `*` for an index, and a piece of the failure's message.
     accounts: &'static [(&'static str, &'static str)],
@@ -83,25 +81,19 @@ const EXTENSIONS: &[Extension] = &[
     Extension {
         name: "ollama-reasoning",
         service: "ollama",
-        row: Some(
-            "| `message.reasoning`, the text of the model's reasoning | extension of OpenRouter and of Ollama |",
-        ),
-        why: "",
+        row: "| `message.reasoning`, the text of the model's reasoning | extension of OpenRouter and of Ollama |",
         accounts: &[],
     },
     Extension {
         name: "ollama-no-logprobs",
         service: "ollama",
-        row: None,
-        why: "Ollama 0.35 leaves `logprobs` out of each choice, which the schema requires",
+        row: "| `logprobs` left out of each choice, which `CreateChatCompletionResponse` requires",
         accounts: &[("/choices/*", "\"logprobs\"")],
     },
     Extension {
         name: "ollama-ignores-max-completion-tokens",
         service: "ollama",
-        row: None,
-        why: "Ollama 0.35 answers past `max_completion_tokens` and stops at `max_tokens`; \
-              the note says it takes both and prefers `max_completion_tokens`",
+        row: "| `max_completion_tokens` not obeyed: Ollama 0.35.0 answers past it",
         accounts: &[],
     },
 ];
@@ -375,18 +367,26 @@ fn stol_ask_recorded_bodies_meet_the_schemas_or_name_why() -> Result<(), String>
     Ok(())
 }
 
-/// **`STOL-ask-recorded`.** Each extension a file may name is a row of the
-/// note's table, as the note writes it, or says what the reply showed that
-/// the note has no row for.
+/// **`STOL-ask-recorded`.** Each extension a file may name points at a row
+/// of the note's tables, as the note writes it: an entry whose row the note
+/// does not have fails.
 #[test]
 fn stol_ask_recorded_each_extension_is_a_row_of_the_note() -> Result<(), String> {
     let note = note()?;
     for extension in EXTENSIONS {
         assert!(SERVICES.contains(&extension.service), "{}", extension.name);
-        match extension.row {
-            Some(row) => assert!(note.contains(row), "{}: no row {row:?}", extension.name),
-            None => assert!(!extension.why.is_empty(), "{}", extension.name),
-        }
+        assert!(
+            extension.row.starts_with("| "),
+            "{}: {:?} is not the start of a row",
+            extension.name,
+            extension.row
+        );
+        assert!(
+            note.lines().any(|line| line.starts_with(extension.row)),
+            "{}: the note has no row {:?}",
+            extension.name,
+            extension.row
+        );
     }
     Ok(())
 }
