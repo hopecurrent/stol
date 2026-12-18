@@ -1345,7 +1345,7 @@ the line.
 - [x] **40.2** — The engine reads `ask` on a state: its object, its keys, each fault of 0058,
   points 2, 3 and 6, placed at the key; `rests` beside `ask` is `rests-beside-call`. Brief:
   `design/work/40.2-the-engine-reads-ask.md`. Blocked by 40.1. Size XS.
-- [ ] **40.3** — The engine steps an ask: a record that enters its state goes into `Asked`; an
+- [x] **40.3** — The engine steps an ask: a record that enters its state goes into `Asked`; an
   ending that completed lays its patch over the record; one that failed hands what it says to
   the ways out for one try, as `query`. No IO. Brief:
   `design/work/40.3-the-engine-steps-an-ask.md`. Blocked by 40.1. Size XS.

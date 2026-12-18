@@ -45,8 +45,8 @@ use stol_core::{Exited, Opened};
 use crate::carry::{self, Carried, Carry};
 use crate::construct::{Line, Stol, Verb};
 use crate::record::{
-    Arrival, Entry, Held, RecordStep, Unreadable, Unwritable, came_back, merged, place, step_after,
-    step_record, taken, wake_of,
+    Arrival, Defined, Entry, Held, RecordStep, Unreadable, Unwritable, answered, came_back, merged,
+    place, step_after, step_record, taken, wake_of,
 };
 use crate::store::Store;
 
@@ -272,7 +272,9 @@ pub struct Stepped {
     pub started: Vec<Started>,
     /// **`STOL-ask`** / **`STOL-effects`.** The asks the host is to make,
     /// as [`started`](Self::started) says the commands: one for each record
-    /// that entered a state that asks. No step makes one yet: it is empty.
+    /// that moved into a state that asks, or was placed in one, in the order
+    /// they entered. Each has a number the store has not handed out before,
+    /// which the host passes back in the [`Ended`] that says how it ended.
     pub asked: Vec<Asked>,
     /// An outcome for each arrival, in the order the arrivals were given.
     pub outcomes: Vec<Outcome>,
@@ -420,6 +422,20 @@ where
     /// that started the command, even within the same millisecond, or is
     /// not held, is shown to nothing and changes nothing.
     ///
+    /// **`STOL-ask`.** A record that enters a state that asks, by a move or
+    /// by being placed, makes the ask: [`Stepped::asked`] says it, for the
+    /// host to make, under a number from the store kept on the record as a
+    /// command's is, so an ending counts only for the stay that made the
+    /// ask (`STOL-exit`). Nothing is asked here: the host says how the ask
+    /// ended in an [`Ended`], as for a command. **`STOL-ask-ends`.** An ask
+    /// that completed printed one JSON object, laid over the record as a
+    /// patch is (RFC 7396), and the ways out are tried with the record as
+    /// it now is; printed that is not one JSON object, or that makes a
+    /// record this stol cannot read, counts as failed. An ask that failed
+    /// leaves the record as it was, and what it printed, when it is one
+    /// JSON object, is shown to the ways out for this one try, as what a
+    /// `query` brought back is, and is then gone.
+    ///
     /// **`STOL-gone`.** A record told its command ended, that takes no way
     /// out, has nowhere to go: no way out is written for that ending, or
     /// none written is open (decision 0018 point 10). It is let go from
@@ -460,8 +476,9 @@ where
         ended: &[Ended],
         now: u64,
     ) -> Result<Stepped, StepError<S::Error>> {
-        let stol = self.stol.defined();
+        let stol = defined(&self.stol);
         let mut started = Vec::new();
+        let mut asked = Vec::new();
         let mut outcomes = Vec::with_capacity(arrivals.len());
         let mut gone = Vec::new();
         let mut moved = Vec::new();
@@ -511,6 +528,15 @@ where
                 held.command = Some(began.number);
                 started.push(began);
             }
+            // An entry state that asks makes the ask, numbered as a command
+            // is (`STOL-ask`).
+            let asking = Asked::of(&stol, state, &as_placed).map_err(StepError::Unwritable)?;
+            if let Some(mut asking) = asking {
+                asking.number = self.store.number().map_err(StepError::Store)?;
+                as_placed.command = Some(asking.number);
+                held.command = Some(asking.number);
+                asked.push(asking);
+            }
             // Held from here, as it was placed: stopped after this, the
             // host finds the record in its entry state, entered at `now`.
             // Stepped before it is saved, so a record that cannot be
@@ -520,7 +546,9 @@ where
             self.store.save(as_placed, wake).map_err(StepError::Store)?;
             if step.moved {
                 moved.extend(Moved::logged(state, &mut step, stol.carry, now, None));
-                started.extend(save(&mut self.store, step).map_err(StepError::Store)?);
+                let (began, asking) = save(&mut self.store, step).map_err(StepError::Store)?;
+                started.extend(began);
+                asked.extend(asking);
             }
             outcomes.push(Outcome::Accepted(id));
         }
@@ -541,8 +569,10 @@ where
                 .find(|command| command.state == held.state);
             let verb = command.map(|command| command.verb);
             let line = command.map(|command| written(&command.line));
+            let asks = stol.asks.iter().any(|ask| ask.state == held.state);
             let mut replaced = false;
-            // What a `query` brought back, for this one try only.
+            // What a `query` brought back, or what a failed ask said, for
+            // this one try only.
             let mut brought = None;
             if exited == Exited::Completed {
                 match verb {
@@ -557,8 +587,21 @@ where
                         Some(json) => brought = Some(json),
                         None => exited = Exited::Failed,
                     },
+                    None if asks => {
+                        match answered(&held, &end.printed).map_err(StepError::Unwritable)? {
+                            Some(record) => {
+                                held.record = record;
+                                replaced = true;
+                            }
+                            None => exited = Exited::Failed,
+                        }
+                    }
                     Some(Verb::Run) | None => {}
                 }
+            } else if asks {
+                // **`STOL-ask-ends`.** How an ask failed is shown to the ways
+                // out as what a `query` brought back is, and kept nowhere.
+                brought = came_back(&end.printed);
             }
             let mut step = step_after(&stol, held, exited, brought.as_ref(), now)
                 .map_err(StepError::Unwritable)?;
@@ -590,7 +633,9 @@ where
             // A record no exit moved or replaced is as it was: there is
             // nothing to save.
             if step.moved || replaced {
-                started.extend(save(&mut self.store, step).map_err(StepError::Store)?);
+                let (began, asking) = save(&mut self.store, step).map_err(StepError::Store)?;
+                started.extend(began);
+                asked.extend(asking);
             }
         }
 
@@ -601,12 +646,14 @@ where
             let from = held.state.clone();
             let mut step = step_record(&stol, held, now).map_err(StepError::Unwritable)?;
             moved.extend(Moved::logged(&from, &mut step, stol.carry, now, None));
-            started.extend(save(&mut self.store, step).map_err(StepError::Store)?);
+            let (began, asking) = save(&mut self.store, step).map_err(StepError::Store)?;
+            started.extend(began);
+            asked.extend(asking);
         }
 
         Ok(Stepped {
             started,
-            asked: Vec::new(),
+            asked,
             outcomes,
             moved,
             gone,
@@ -643,7 +690,7 @@ where
         patch: &serde_json::Map<String, serde_json::Value>,
         now: u64,
     ) -> Result<Result<Stepped, Unreadable>, StepError<S::Error>> {
-        let stol = self.stol.defined();
+        let stol = defined(&self.stol);
         let before = serde_json::to_value(held.record()).map_err(|error| {
             StepError::Unwritable(Unwritable {
                 record: held.id().to_string(),
@@ -658,9 +705,10 @@ where
         held.log.push(Entry::patched(&from, now));
         let mut step = step_record(&stol, held, now).map_err(StepError::Unwritable)?;
         let moved = Moved::logged(&from, &mut step, stol.carry, now, None);
-        let started = save(&mut self.store, step).map_err(StepError::Store)?;
+        let (started, asked) = save(&mut self.store, step).map_err(StepError::Store)?;
         Ok(Ok(Stepped {
             started: started.into_iter().collect(),
+            asked: asked.into_iter().collect(),
             moved: moved.into_iter().collect(),
             ..self.nothing_else()?
         }))
@@ -778,17 +826,28 @@ fn written(line: &Line) -> String {
     }
 }
 
-/// Give the command `step` started, if any, a number from `store`, kept on
-/// the record too, then save its record with its wake time. Replies with
-/// the command the step started, which is not saved.
+/// What a step reads of `stol`: what [`Stol::defined`] gives, and each
+/// state's ask (`STOL-ask`).
+fn defined<R>(stol: &Stol<R>) -> Defined<'_, R> {
+    stol.defined().asking(stol.asks())
+}
+
+/// Give the command `step` started, or the ask it made, if any, a number
+/// from `store`, kept on the record too, then save its record with its wake
+/// time. Replies with the command the step started and the ask it made,
+/// which are not saved.
 fn save<R, S: Store<R>>(
     store: &mut S,
     mut step: RecordStep<R>,
-) -> Result<Option<Started>, S::Error> {
+) -> Result<(Option<Started>, Option<Asked>), S::Error> {
     if let Some(started) = &mut step.started {
         started.number = store.number()?;
         step.held.command = Some(started.number);
     }
+    if let Some(asked) = &mut step.asked {
+        asked.number = store.number()?;
+        step.held.command = Some(asked.number);
+    }
     store.save(step.held, step.wake)?;
-    Ok(step.started)
+    Ok((step.started, step.asked))
 }
