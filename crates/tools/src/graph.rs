@@ -18,7 +18,9 @@
 //!   characters is cut with `…`.
 //! - A state says its name, and under it what it runs: its command, after
 //!   `take` or `query` when it has one of those verbs (`send refusal`,
-//!   `take mechanical`, `query ci`), a list written as its words.
+//!   `take mechanical`, `query ci`), a list written as its words; or, for
+//!   a state that asks a model, `ask` and the model's name (`ask writer`,
+//!   **`STOL-ask`**).
 //! - A state that says `rests` says its kind under its name, in words:
 //!   `finished`, `failed`, `returned` or `forwarded` (**`STOL-rests`**,
 //!   decision 0048, point 13). A state that says none is drawn as it was
@@ -104,8 +106,9 @@ pub struct State {
     /// `rests` says, or `None` for a state that says none (decision 0048,
     /// point 13).
     pub rests: Option<Rests>,
-    /// What it runs, `take work` or `send refusal`, or `None` for a state
-    /// with no command (decision 0028, item 24.17).
+    /// What it runs, `take work` or `send refusal`, or what it asks, `ask
+    /// writer`; `None` for a state with no call (decision 0028, item 24.17;
+    /// **`STOL-ask`**).
     pub command: Option<String>,
 }
 
@@ -192,17 +195,26 @@ impl Drawing {
             .map(|name| State {
                 name: (*name).to_string(),
                 rests: weave.rests_of(name),
-                command: weave.command(name).map(|command| {
-                    let line = match &command.line {
-                        Line::String(line) => line.clone(),
-                        Line::List(words) => words.join(" "),
-                    };
-                    cut(&match command.verb {
-                        Verb::Run => line,
-                        Verb::Take => format!("take {line}"),
-                        Verb::Query => format!("query {line}"),
+                command: weave
+                    .command(name)
+                    .map(|command| {
+                        let line = match &command.line {
+                            Line::String(line) => line.clone(),
+                            Line::List(words) => words.join(" "),
+                        };
+                        cut(&match command.verb {
+                            Verb::Run => line,
+                            Verb::Take => format!("take {line}"),
+                            Verb::Query => format!("query {line}"),
+                        })
                     })
-                }),
+                    // **`STOL-ask`.** A state that asks says `ask` and the model's
+                    // name where a command is said.
+                    .or_else(|| {
+                        weave
+                            .ask(name)
+                            .map(|ask| cut(&format!("ask {}", ask.model)))
+                    }),
             })
             .collect();
         let edge = |way: &Read| Edge {

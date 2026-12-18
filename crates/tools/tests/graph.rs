@@ -539,6 +539,36 @@ fn graph_0026_24_17_draws_a_command_written_as_a_list_as_its_words() -> TestResu
     Ok(())
 }
 
+/// **`STOL-ask`**, plan item 40.13: a state that asks a model is drawn with
+/// `ask` and the model's name under its name, as a command is; the fields
+/// the ask names are not drawn.
+#[test]
+fn stol_ask_graph_draws_ask_and_the_model_under_the_name() -> TestResult {
+    let weave = r#"{
+      "weavecode": 0.1,
+      "reaches": { "models": ["writer"] },
+      "start": "drafting",
+      "state": { "drafting": { "ask": { "model": "writer", "prompt": "idea", "into": "draft" }, "move": [{ "completed": "done" }] } }
+    }"#;
+    let expected = format!(
+        "{HEAD}    drafting : ask writer
+    [*] --> drafting
+    drafting --> done
+    done --> [*]
+"
+    );
+    assert_eq!(drawn(weave)?, expected);
+    let drawing = Drawing::of(&Weave::from_json(weave)?).map_err(|faults| format!("{faults:?}"))?;
+    assert!(
+        drawing
+            .dot()
+            .contains(" [label=\"drafting\\nask writer\"];\n"),
+        "{}",
+        drawing.dot()
+    );
+    Ok(())
+}
+
 /// Decision 0026, item 24.4: a new line in a state's name, which a weave can
 /// hold as `\n`, is written as its entity code, so the label stays on its
 /// line.

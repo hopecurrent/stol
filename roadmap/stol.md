@@ -1397,8 +1397,9 @@ the line.
   `service`; the ten keys `body` may not write refused; any other key stops the start
   (`STOL-ask-body`). The lists in `crates/host/src/ask/spec.rs`, the check in
   `crates/host/src/threading.rs`. Blocked by 40.5. Size XS.
-- [ ] **40.13** — `stol graph` draws a state that asks with `ask <model>` under its name, in
-  each format. Blocked by 40.2. Size XXS.
+- [x] **40.13** — `stol graph` draws a state that asks with `ask <model>` under its name, in
+  each format. Brief: `design/work/40.13-graph-draws-a-state-that-asks.md`. Blocked by 40.2.
+  Size XXS.
 - [ ] **40.14** — The host hands out each request to make, as it hands out each command to
   start, and hears what came back, which 40.10 makes an ending for the engine; the events
   `started` and `ended`, and the log keeps what 40.10 kept (0059, point 13); a host started
