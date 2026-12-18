@@ -618,3 +618,64 @@ fn stol_rests_graph_draws_the_kind_in_each_format() -> TestResult {
     }
     Ok(())
 }
+
+/// The weave of decision 0058: `drafting` asks the model `writer`.
+const DRAFTS: &str = r#"{
+  "weavecode": 0.1,
+  "why": "An idea is drafted by a model, and asked again when the service says to wait.",
+  "reaches": { "models": ["writer"] },
+  "start": "drafting",
+  "state": {
+    "drafting": {
+      "why": "The model drafts the idea, with the brief as its instructions.",
+      "ask": { "model": "writer", "system": "brief", "prompt": "idea", "into": "draft", "usage": "spent" },
+      "move": [
+        { "completed": "drafted" },
+        { "failed": "waiting", "when": { "eq": [{ "query": "ended" }, "limited"] } },
+        { "failed": "sent-back", "when": { "eq": [{ "query": "ended" }, "refused"] } },
+        { "failed": "broken" }
+      ]
+    },
+    "waiting":   { "why": "The service said to wait.", "move": [{ "after": "1m", "go": "drafting" }] },
+    "drafted":   { "why": "The draft is in `draft`.", "rests": "finished" },
+    "sent-back": { "why": "The service refused the question.", "rests": "returned" },
+    "broken":    { "why": "No answer could be had.", "rests": "failed" }
+  }
+}"#;
+
+/// **`STOL-ask`**, plan item 40.13: `stol graph` draws the state that asks
+/// with `ask` and the model's name under its name, in each format: in
+/// Mermaid a line of the state's own, in DOT the second line of its label,
+/// and in SVG the line of text after its name. No field the ask names is
+/// drawn.
+#[test]
+fn stol_ask_graph_draws_ask_and_the_model_in_each_format() -> TestResult {
+    let mermaid = drawn(&["-"], DRAFTS)?;
+    let dot = drawn(&["--format", "dot", "-"], DRAFTS)?;
+    let svg = drawn(&["--format", "svg", "-"], DRAFTS)?;
+    let texts = well_formed(&svg)?;
+    let lines: Vec<&str> = mermaid
+        .lines()
+        .filter_map(|line| line.strip_prefix("    drafting : "))
+        .collect();
+    assert_eq!(lines, ["ask writer"], "{mermaid}");
+    assert!(
+        dot.contains(" [label=\"drafting\\nask writer\"];\n"),
+        "{dot}"
+    );
+    let (_, after) = svg
+        .split_once(">drafting</tspan><tspan ")
+        .ok_or_else(|| format!("drafting has no second line: {svg}"))?;
+    let (_, line) = after.split_once('>').ok_or("a tag that is not closed")?;
+    assert!(
+        line.starts_with("ask writer</tspan></text>"),
+        "drafting is not drawn over ask writer: {svg}"
+    );
+    assert!(texts.contains("ask writer"), "{texts:?}");
+    for drawing in [&mermaid, &dot, &svg] {
+        for field in ["brief", "idea", "spent"] {
+            assert!(!drawing.contains(field), "{field}: {drawing}");
+        }
+    }
+    Ok(())
+}
