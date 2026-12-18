@@ -6,7 +6,7 @@ use std::ffi::OsStr;
 use std::fs::Metadata;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use nix::sys::signal::{Signal, killpg};
@@ -101,6 +101,13 @@ pub(super) fn shell_found() -> bool {
     std::env::var_os("PATH").is_none_or(|folders| {
         std::env::split_paths(&folders).any(|folder| folder.join(SHELL).is_file())
     })
+}
+
+/// The program `name`, as the `PATH` this program was started with finds
+/// it (decision 0029: `docker` is found on the `PATH`): the name as it is,
+/// which Unix looks for in the `PATH` alone.
+pub(crate) fn on_path(name: &str) -> PathBuf {
+    PathBuf::from(name)
 }
 
 /// The command that starts `program`, as it is, with `arguments`.

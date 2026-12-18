@@ -264,7 +264,7 @@ impl Drop for Guard {
             // Waited for, so the container is gone before its client is
             // killed. A container already gone, or no `docker`, is no
             // matter: there is nothing left to kill.
-            let _ = std::process::Command::new("docker")
+            let _ = std::process::Command::new(system::on_path("docker"))
                 .args(["kill", name])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -415,7 +415,7 @@ impl Container {
     /// this future is dropped, the container is killed by its name before
     /// what the `docker` client started is.
     pub(crate) async fn run(&self, line: &Line, limit: Duration, stdin: Vec<u8>) -> Ran {
-        let mut command = Command::new("docker");
+        let mut command = Command::new(system::on_path("docker"));
         command.args(["run", "--rm", "-i", "--name", &self.name]);
         for variable in &self.variables {
             command.args(["-e", variable]);

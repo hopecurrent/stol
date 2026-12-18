@@ -17,7 +17,7 @@ use std::any::Any;
 use std::ffi::OsStr;
 use std::fs::Metadata;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use process_wrap::tokio::{
@@ -140,18 +140,39 @@ fn ends_as(path: &Path, endings: &[&str]) -> bool {
         .is_some_and(|ending| endings.iter().any(|one| ending.eq_ignore_ascii_case(one)))
 }
 
-/// Whether `program` is found in a folder of the `PATH`, as Windows finds
-/// a program named with no ending.
-fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|folders| {
-        std::env::split_paths(&folders)
-            .any(|folder| folder.join(program).with_extension("exe").is_file())
-    })
+/// The program `name` in the first folder of the `PATH` that holds it, a
+/// name with no ending looked for as an `.exe`, as Windows finds a program
+/// by its name; nothing for a name that holds a folder, or that no folder
+/// of the `PATH` holds.
+fn found_on_path(name: &str) -> Option<PathBuf> {
+    if name.contains(std::path::is_separator) {
+        return None;
+    }
+    let file = if Path::new(name).extension().is_some() {
+        PathBuf::from(name)
+    } else {
+        PathBuf::from(format!("{name}.exe"))
+    };
+    let folders = std::env::var_os("PATH")?;
+    std::env::split_paths(&folders)
+        .map(|folder| folder.join(&file))
+        .find(|found| found.is_file())
+}
+
+/// The program `name`, as the `PATH` this program was started with finds
+/// it (decision 0029: `docker` is found on the `PATH`). Windows' own way to
+/// start a program by its name looks in this program's folder, `System32`
+/// and the Windows folder before the `PATH`, so a `docker.exe` there would
+/// be run in place of the one the `PATH` names: a name the `PATH` holds is
+/// handed to Windows as the file the `PATH` finds. A name it does not hold,
+/// or a path, is handed as it is.
+pub(crate) fn on_path(name: &str) -> PathBuf {
+    found_on_path(name).unwrap_or_else(|| PathBuf::from(name))
 }
 
 /// Whether `sh` is found on the `PATH`, as Windows finds it.
 pub(super) fn shell_found() -> bool {
-    on_path(SHELL)
+    found_on_path(SHELL).is_some()
 }
 
 /// Why the file at `path` cannot be run, when it cannot: a file whose name
@@ -200,7 +221,7 @@ fn for_shell(argument: &str) -> String {
 
 /// The shell started with `arguments`, each one [quoted for it](for_shell).
 fn shell(program: &str, arguments: &[&str]) -> Command {
-    let mut command = Command::new(program);
+    let mut command = Command::new(on_path(program));
     for argument in arguments {
         command.raw_arg(for_shell(argument));
     }
@@ -215,8 +236,8 @@ fn shell(program: &str, arguments: &[&str]) -> Command {
 ///   quotes for it;
 /// - any other file whose name does not end as Windows runs, by `sh`, as
 ///   `sh <file> <arguments>`, quoted for the shell;
-/// - anything else, a file Windows runs or a program found on the `PATH`,
-///   as it is, its arguments quoted by Rust as Microsoft's C runtime reads
+/// - anything else, a file Windows runs or a program found on the `PATH`
+///   ([`on_path`]), as it is, its arguments quoted by Rust as Microsoft's C runtime reads
 ///   them. They are not quoted when they need not be, since a program that
 ///   reads its command line by other rules, as `cmd.exe` does, would read
 ///   the quotes.
@@ -229,7 +250,7 @@ pub(crate) fn program(program: &str, arguments: &[String]) -> Command {
         shell(SHELL, &[&[program], arguments.as_slice()].concat())
     } else {
         // A batch file too: Rust quotes its arguments for `cmd.exe`.
-        let mut command = Command::new(program);
+        let mut command = Command::new(on_path(program));
         command.args(arguments);
         command
     }

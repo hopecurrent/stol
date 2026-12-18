@@ -21,6 +21,10 @@
 //!   system, for a file this machine does not run;
 //! - the command that runs a line (`line`): `sh -c <line>`, `sh` found on
 //!   the `PATH` on every system (point 4);
+//! - the program a name is, as the `PATH` this program was started with
+//!   finds it (`on_path`), on every system: Windows' own search looks in
+//!   its own folders first, so a `docker` there would be run in place of
+//!   the one the `PATH` names (decision 0029);
 //! - the wait until this program is asked to stop ([`told_to_stop`]).
 
 use std::fs::Metadata;
@@ -36,7 +40,7 @@ pub use unix::told_to_stop;
 #[cfg(unix)]
 use unix::{NO_SHELL, is_shell, shell_found, why_file_not_run};
 #[cfg(unix)]
-pub(crate) use unix::{Tree, line, program, start};
+pub(crate) use unix::{Tree, line, on_path, program, start};
 
 #[cfg(windows)]
 mod windows;
@@ -45,7 +49,7 @@ pub use windows::told_to_stop;
 #[cfg(windows)]
 use windows::{NO_SHELL, is_shell, shell_found, why_file_not_run};
 #[cfg(windows)]
-pub(crate) use windows::{Tree, line, program, start};
+pub(crate) use windows::{Tree, line, on_path, program, start};
 
 #[cfg(not(any(unix, windows)))]
 compile_error!("no file of `system` is written for this system (decision 0054, point 3)");

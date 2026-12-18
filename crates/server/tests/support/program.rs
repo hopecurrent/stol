@@ -139,8 +139,14 @@ pub fn on_path(
     // The script first, so nothing runs the program before its script is
     // there.
     std::fs::write(script_of(&found), format!("{arguments}{script}\n"))?;
-    made(&found, Stdio::from(std::fs::File::open(stand_in)?), None)?;
+    copied(stand_in, &found)?;
     Ok(found)
+}
+
+/// Make the program `to` a copy of the program `from`, as [`made`] makes
+/// one: this process never has it open to write.
+pub fn copied(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
+    made(to.as_ref(), Stdio::from(std::fs::File::open(from)?), None)
 }
 
 /// The script the stand-in at `program` runs: `<its name>.sh` beside it,
