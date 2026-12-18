@@ -23,6 +23,11 @@
 //!   as an `.exe`, so a script there is never found. A program found by
 //!   `sh` is made with [`program`]: `sh` finds a script by its name on
 //!   every system.
+//! - **A script a person runs by its name** from a `sh`, as
+//!   `adapters/clickhouse/setup` ([`by_name`]), is run so: the program its
+//!   `#!` names reads it, on every system. A test never starts `bash` by
+//!   that name itself: Windows looks for a program in its own folder,
+//!   `System32`, before the `PATH`, and the `bash` there runs Linux in WSL.
 //! - **A process a script started** is named by the ID the script's `sh`
 //!   gave it (`$!`, `$$`), and [`alive`] asks a `sh` whether it is still
 //!   there: the IDs a `sh` gives are the ones a `sh` knows, on every
@@ -163,6 +168,16 @@ pub fn started(path: impl AsRef<Path>) -> std::process::Command {
 pub fn started(path: impl AsRef<Path>) -> std::process::Command {
     let mut command = std::process::Command::new("sh");
     command.arg(path.as_ref());
+    command
+}
+
+/// The command that runs the script `path` as a person runs it from a
+/// `sh`, by its name: the program its first line `#!` names reads it, as
+/// `bash` reads a script written for `bash`, on every system. The arguments
+/// added to the command are the script's.
+pub fn by_name(path: impl AsRef<Path>) -> std::process::Command {
+    let mut command = std::process::Command::new("sh");
+    command.args(["-c", r#"exec "$0" "$@""#]).arg(path.as_ref());
     command
 }
 

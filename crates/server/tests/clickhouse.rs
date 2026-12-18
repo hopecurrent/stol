@@ -11,6 +11,9 @@
 //! Docker is skipped, and says so, when `docker` cannot be run; the
 //! pipeline's runner has it.
 
+#[path = "support/program.rs"]
+mod program;
+
 use std::error::Error;
 use std::io::Read;
 use std::path::PathBuf;
@@ -54,10 +57,10 @@ fn adapters() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../adapters")
 }
 
-/// `setup <args>`, told the ClickHouse at `endpoint` with `key`.
+/// `setup <args>`, told the ClickHouse at `endpoint` with `key`, run by its
+/// name as a person runs it.
 fn setup(endpoint: &str, key: &str, args: &[&str]) -> Result<Output, Failure> {
-    Ok(Command::new("bash")
-        .arg(adapters().join("clickhouse/setup"))
+    Ok(program::by_name(adapters().join("clickhouse/setup"))
         .args(args)
         .env("CLICKHOUSE_ENDPOINT", endpoint)
         .env("CLICKHOUSE_ADMIN_KEY", key)
