@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 use stol_core::{Exited, Expr, Op, Times, WayOut, way_out};
 use stol_engine::construct::{ConstructionError, Stol, StolParts};
 use stol_engine::define::{Weave, days, minutes, read_duration, write_duration};
-use stol_engine::{Arrival, Command, Ended, Engine, Line, MemoryStore, Rests, Stepped, Verb};
+use stol_engine::{
+    Arrival, Ask, Command, Ended, Engine, Line, MemoryStore, Question, Rests, Stepped, Verb,
+};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -452,11 +454,11 @@ fn stol_construct_weave_document_errors_say_what_is_wrong() {
         (r#"{ "state": [] }"#.to_string(), "each state"),
         (
             r#"{ "weavecode": 0.1, "state": { "a": { "moves": [] } } }"#.to_string(),
-            "unknown field `moves`, expected one of `why`, `rests`, `run`, `take`, `query`, `move`",
+            "unknown field `moves`, expected one of `why`, `rests`, `run`, `take`, `query`, `ask`, `move`",
         ),
         (
             r#"{ "weavecode": 0.1, "state": { "a": "b" } }"#.to_string(),
-            "a state: one object, its command under `run`, `take` or `query`, its ways out a list under `move`",
+            "a state: one object, its call under `run`, `take`, `query` or `ask`, its ways out a list under `move`",
         ),
         ("{ not json".to_string(), "key must be a string"),
     ];
@@ -1552,5 +1554,225 @@ fn stol_rests_a_weave_with_rests_steps_as_the_same_weave_without() -> TestResult
             "nothing a step says carries `{word}`: {said}"
         );
     }
+    Ok(())
+}
+
+/// The weave of decision 0058, as the decision writes it, but `reaches`,
+/// which item 40.11 reads.
+const DRAFTS: &str = r#"{
+  "weavecode": 0.1,
+  "why": "An idea is drafted by a model, and asked again when the service says to wait.",
+  "start": "drafting",
+  "state": {
+    "drafting": {
+      "why": "The model drafts the idea, with the brief as its instructions.",
+      "ask": { "model": "writer", "system": "brief", "prompt": "idea", "into": "draft", "usage": "spent" },
+      "move": [
+        { "completed": "drafted" },
+        { "failed": "waiting", "when": { "eq": [{ "query": "ended" }, "limited"] } },
+        { "failed": "sent-back", "when": { "eq": [{ "query": "ended" }, "refused"] } },
+        { "failed": "broken" }
+      ]
+    },
+    "waiting":   { "why": "The service said to wait.", "move": [{ "after": "1m", "go": "drafting" }] },
+    "drafted":   { "why": "The draft is in `draft`.", "rests": "finished" },
+    "sent-back": { "why": "The service refused the question.", "rests": "returned" },
+    "broken":    { "why": "No answer could be had.", "rests": "failed" }
+  }
+}"#;
+
+/// **`STOL-ask`.** The weave of decision 0058 is read, and its ask is the
+/// one the decision writes, key for key; the ways out after it are those
+/// after a call, and it builds.
+#[test]
+fn stol_ask_the_weave_of_decision_0058_is_read_key_for_key() -> TestResult {
+    let weave = Weave::from_json(DRAFTS)?;
+    assert_eq!(
+        weave.ask("drafting"),
+        Some(&Ask {
+            state: "drafting".to_string(),
+            model: "writer".to_string(),
+            question: Question::Prompt {
+                prompt: "idea".to_string(),
+                system: Some("brief".to_string()),
+            },
+            into: "draft".to_string(),
+            usage: Some("spent".to_string()),
+        })
+    );
+    assert_eq!(weave.ask("waiting"), None);
+    assert_eq!(weave.command("drafting"), None);
+    assert_eq!(weave.ways_out("drafting").count(), 4);
+    let parts: StolParts<Value> = weave
+        .parts("drafts")
+        .map_err(|errors| format!("{errors:?}"))?;
+    assert_eq!(parts.asks.len(), 1);
+    assert!(parts.commands.is_empty());
+    Ok(())
+}
+
+/// **`STOL-ask`.** An ask of `messages` is read as one, with no system
+/// message and no `usage`.
+#[test]
+fn stol_ask_an_ask_of_messages_is_read() -> TestResult {
+    let weave = Weave::from_json(
+        r#"{ "weavecode": 0.1, "state": { "chatting": { "ask": { "model": "writer", "messages": "chat", "into": "reply" } } } }"#,
+    )?;
+    assert_eq!(
+        weave.ask("chatting").map(|ask| (&ask.question, &ask.usage)),
+        Some((&Question::messages("chat"), &None))
+    );
+    Ok(())
+}
+
+/// **`STOL-ask`** / **`STOL-construct`.** The weave of decision 0058, read
+/// and written back with `Weave::to_json`, is the same weave, and its ask
+/// is written as it was read.
+#[test]
+fn stol_ask_the_weave_of_decision_0058_round_trips_through_json() -> TestResult {
+    let read = Weave::from_json(DRAFTS)?;
+    let written = read.to_json();
+    let again = Weave::from_json(&written)?;
+    assert_eq!(again, read);
+    assert_eq!(again.to_json(), written);
+    let original: Value = serde_json::from_str(DRAFTS)?;
+    let document: Value = serde_json::from_str(&written)?;
+    assert_eq!(document, original);
+    Ok(())
+}
+
+/// **`STOL-ask`.** Each fault of an ask (decision 0058, points 2, 3 and 6)
+/// is refused as it is read, placed where it is written, in words that say
+/// what to write: the place is where serde_json stopped, just after the
+/// text each case names, the closing brace of the ask when the fault is
+/// found at its end.
+#[test]
+fn stol_ask_each_fault_of_an_ask_is_refused_where_it_is_written() -> TestResult {
+    let ask = r#""ask": { "model": "writer", "prompt": "idea", "into": "draft" }"#;
+    let cases = [
+        (
+            format!(r#"{ask}, "run": "./a""#),
+            r#""run""#,
+            "`ask` and `run`: a state has one call, under one of `run`, `take`, `query` and `ask`",
+        ),
+        (
+            format!(r#""take": "./a", {ask}"#),
+            r#""ask""#,
+            "`take` and `ask`: a state has one call",
+        ),
+        (
+            format!(r#"{ask}, "query": "./a""#),
+            r#""query""#,
+            "`ask` and `query`: a state has one call",
+        ),
+        (
+            r#""ask": "writer""#.to_string(),
+            r#""writer""#,
+            "invalid type: string \"writer\", expected an ask: one object, as in { \"model\": \"writer\", \"prompt\": \"idea\", \"into\": \"draft\" }",
+        ),
+        (
+            r#""ask": { "model": "writer", "temperature": 1 }"#.to_string(),
+            r#""temperature""#,
+            "`ask` holds `temperature`, which an ask does not take: its keys are `model`, `prompt` or `messages`, `system`, `into` and `usage`",
+        ),
+        (
+            r#""ask": { "prompt": "idea", "messages": "chat" }"#.to_string(),
+            r#""messages""#,
+            "`ask` holds both `prompt` and `messages`: an ask asks one of the two",
+        ),
+        (
+            r#""ask": { "model": "writer", "into": "draft" }"#.to_string(),
+            r#""draft" }"#,
+            "`ask` has neither `prompt` nor `messages`: write one, as in \"prompt\": \"idea\"",
+        ),
+        (
+            r#""ask": { "messages": "chat", "system": "brief" }"#.to_string(),
+            r#""system""#,
+            "`ask` holds `system` beside `messages`: `system` is written only beside `prompt`",
+        ),
+        (
+            r#""ask": { "prompt": "idea", "into": "draft" }"#.to_string(),
+            r#""draft" }"#,
+            "`ask` has no `model`: write the name the threading binds the model to, as in \"model\": \"writer\"",
+        ),
+        (
+            r#""ask": { "model": "writer", "prompt": "idea" }"#.to_string(),
+            r#""idea" }"#,
+            "`ask` has no `into`: write the field the reply's text is set to, as in \"into\": \"draft\"",
+        ),
+        (
+            r#""ask": { "model": "", "prompt": "idea", "into": "draft" }"#.to_string(),
+            r#""model": """#,
+            "`ask`'s `model` is empty: write the name the threading binds the model to",
+        ),
+        (
+            r#""ask": { "model": "writer", "prompt": "", "into": "draft" }"#.to_string(),
+            r#""prompt": """#,
+            "`ask`'s `prompt` is empty: write the field holding the user's message",
+        ),
+        (
+            r#""ask": { "model": "writer", "messages": "", "into": "draft" }"#.to_string(),
+            r#""messages": """#,
+            "`ask`'s `messages` is empty: write the field holding the list of messages",
+        ),
+        (
+            r#""ask": { "model": "writer", "system": "", "prompt": "idea" }"#.to_string(),
+            r#""system": """#,
+            "`ask`'s `system` is empty: write the field holding the system message",
+        ),
+        (
+            r#""ask": { "model": "writer", "prompt": "idea", "into": "" }"#.to_string(),
+            r#""into": "" }"#,
+            "`ask`'s `into` is empty: write the field the reply's text is set to",
+        ),
+        (
+            r#""ask": { "model": "writer", "prompt": "idea", "into": "draft", "usage": "" }"#
+                .to_string(),
+            r#""usage": "" }"#,
+            "`ask`'s `usage` is empty: write the field the reply's `usage` is set to",
+        ),
+        (
+            r#""ask": { "model": "writer", "prompt": 3 }"#.to_string(),
+            "3",
+            "`ask`'s `prompt`: invalid type: integer `3`, expected a string",
+        ),
+    ];
+
+    for (state, stops_after, says) in cases {
+        let document =
+            format!(r#"{{ "weavecode": 0.1, "state": {{ "drafting": {{ {state} }} }} }}"#);
+        let Err(error) = Weave::from_json(&document) else {
+            return Err(format!("{document}: read").into());
+        };
+        let message = error.to_string();
+        assert!(
+            message.starts_with("state \"drafting\": ") && message.contains(says),
+            "{document}: {message:?}"
+        );
+        let at = document.find(stops_after).map(|at| at + stops_after.len());
+        assert_eq!(
+            (error.line(), Some(error.column())),
+            (1, at),
+            "{document}: {message:?}"
+        );
+    }
+    Ok(())
+}
+
+/// **`STOL-ask`** / **`STOL-rests`.** `rests` beside `ask` is
+/// `rests-beside-call`, as beside any call (decision 0058, point 2).
+#[test]
+fn stol_ask_rests_beside_an_ask_is_rests_beside_call() -> TestResult {
+    let weave = Weave::from_json(
+        r#"{ "weavecode": 0.1, "start": "drafting", "state": { "drafting": { "rests": "finished", "ask": { "model": "writer", "prompt": "idea", "into": "draft" }, "move": [{ "completed": "drafted" }] }, "drafted": {} } }"#,
+    )?;
+    let errors = parts(weave).err().unwrap_or_default();
+    assert_eq!(
+        errors,
+        [ConstructionError::RestsBesideCall {
+            state: "drafting".to_string(),
+            rests: Rests::Finished,
+        }]
+    );
     Ok(())
 }

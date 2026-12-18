@@ -399,7 +399,8 @@ impl Weave {
     ///
     /// What is wrong with the document and where: JSON that does not parse,
     /// no `"weavecode": 0.1`, a key the document does not know, a way out with
-    /// two conditions, a state with two commands, a command that is not a
+    /// two conditions, a state with two commands or two calls, an ask that
+    /// is not one, a command that is not a
     /// string or a list of strings, a length of time that is not one.
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
         serde_json::from_str(json)
@@ -712,18 +713,23 @@ impl Weave {
             }
         }
 
-        // **`STOL-rests`.** A state with a call says no `rests`: a record
-        // there is not at rest. Said once for a state, in the order the
-        // calls are written.
-        for (index, command) in self.commands.iter().enumerate() {
-            let said_before = self.commands[..index]
-                .iter()
-                .any(|earlier| earlier.state == command.state);
-            if let Some(rests) = self.rests_of(&command.state)
+        // **`STOL-rests`.** A state with a call, a command or an ask
+        // (`STOL-ask`), says no `rests`: a record there is not at rest. Said
+        // once for a state, in the order the calls are written, the
+        // commands first.
+        let called: Vec<&String> = self
+            .commands
+            .iter()
+            .map(|command| &command.state)
+            .chain(self.asks.iter().map(|ask| &ask.state))
+            .collect();
+        for (index, state) in called.iter().enumerate() {
+            let said_before = called[..index].contains(state);
+            if let Some(rests) = self.rests_of(state)
                 && !said_before
             {
                 errors.push(ConstructionError::RestsBesideCall {
-                    state: command.state.clone(),
+                    state: (*state).clone(),
                     rests,
                 });
             }

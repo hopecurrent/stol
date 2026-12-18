@@ -537,6 +537,33 @@ fn check_0048_stol_rests_places_rests_beside_a_call_at_its_key() {
     );
 }
 
+/// **`STOL-ask`** / **`STOL-rests`** / decision 0058, point 2. `rests`
+/// beside `ask` is `rests-beside-call`, as beside any call, placed at the
+/// `rests` key of the state that asks.
+#[test]
+fn check_0058_stol_ask_places_rests_beside_an_ask_at_its_key() {
+    let weave = r#"{
+  "weavecode": 0.1,
+  "start": "drafting",
+  "state": {
+    "drafting": {
+      "ask": { "model": "writer", "prompt": "idea", "into": "draft" },
+      "rests": "finished",
+      "move": [{ "completed": "drafted" }]
+    },
+    "drafted": { "rests": "finished" }
+  }
+}"#;
+    let faults = check(weave);
+    let codes: Vec<&str> = faults.iter().map(|fault| fault.code).collect();
+    assert_eq!(codes, ["rests-beside-call"]);
+    assert_eq!(placed(weave), [(7, 7, "/state/drafting/rests".to_string())]);
+    assert_eq!(
+        faults[0].message,
+        "state \"drafting\" says `rests` (`finished`) and has a call: a record in a state with a call is not at rest; write `rests` on the state the call's way out goes to"
+    );
+}
+
 /// Decision 0048's weave, but `broken` says no `rests`: one state says
 /// `rests`, and `broken` has no way out and says none.
 const RESTS: &str = r#"{

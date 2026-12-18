@@ -1342,7 +1342,7 @@ the line.
   (with `service` and `body`), `Service`, `Request`, `Answer` (status, headers, body; or none),
   `Failed` (the nine words), `Ending`, and the empty files the next items fill. No behaviour.
   Brief: `design/work/40.1-the-contract-of-ask.md`, rewritten for 0059. Size XS.
-- [ ] **40.2** — The engine reads `ask` on a state: its object, its keys, each fault of 0058,
+- [x] **40.2** — The engine reads `ask` on a state: its object, its keys, each fault of 0058,
   points 2, 3 and 6, placed at the key; `rests` beside `ask` is `rests-beside-call`. Brief:
   `design/work/40.2-the-engine-reads-ask.md`. Blocked by 40.1. Size XS.
 - [ ] **40.3** — The engine steps an ask: a record that enters its state goes into `Asked`; an
