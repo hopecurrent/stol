@@ -1385,11 +1385,12 @@ the line.
   from the time handed in; rounded up; none for zero, less, or unreadable; one hour at most
   (0059, point 14). In `crates/host/src/ask/wait.rs`. Brief:
   `design/work/40.9-reading-how-long-to-wait.md`. Blocked by 40.1. Size XS.
-- [ ] **40.10** — The ending of an answer: 40.7, 40.8 and 40.9 put together in the order of
+- [x] **40.10** — The ending of an answer: 40.7, 40.8 and 40.9 put together in the order of
   0059's table, completed with its patch and what the log keeps, or failed with its word, `status`
   and `wait`. A test reads every recorded reply and checks its `ends`
   (`crates/host/tests/ask_ending.rs`, `STOL-ask-ends`). In `crates/host/src/ask/ending.rs`.
-  Blocked by 40.4, 40.7, 40.8 and 40.9. Size XS.
+  Brief: `design/work/40.10-the-ending-of-an-answer.md`. Blocked by 40.4, 40.7, 40.8 and 40.9.
+  Size XS.
 - [x] **40.11** — The engine reads `reaches` at a weave's top, with one key, `models`; any
   other key refused; an `ask` of a name it does not list is `ask-not-reached`, placed at the
   ask. Brief:

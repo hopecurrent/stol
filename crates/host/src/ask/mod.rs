@@ -26,6 +26,8 @@ pub(crate) mod spec;
 mod status;
 mod wait;
 
+pub use ending::BODY_MOST;
+
 /// **`STOL-ask-body`.** The service a threading says a model is, under its
 /// `service`: it turns on that service's extensions and nothing more
 /// (decision 0059, point 9). Left out, a model is the specification alone.

@@ -39,10 +39,6 @@ pub(crate) struct Worded {
 /// Words an answer whose status is not 200 to 299, with its headers and
 /// its body, for a model of `service`: the body is read for its `error`
 /// object, whose `code` may name billing, and the log keeps it.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "plan item 40.10 puts the ending together")
-)]
 pub(crate) fn read(
     status: u16,
     headers: &[(String, String)],
@@ -77,10 +73,6 @@ pub(crate) fn read(
 /// body's `error.code`, a string or a number (point 3), when there is one;
 /// `service` the model's (point 9). Plan item 40.10 words an error inside a
 /// 200 with it too, by the status its `code` names.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "plan item 40.10 puts the ending together")
-)]
 pub(crate) fn word(status: u16, code: Option<&Value>, service: Option<Service>) -> Failed {
     match status {
         // No credits left (R7 errors).
