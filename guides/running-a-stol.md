@@ -1,14 +1,14 @@
 # Running a stol
 
-A stol is started from a weave's file, `stol <weave>`, or from a threading,
+You start a stol from a weave's file, `stol <weave>`, or from a threading,
 `stol --host <threading>`. This guide says what a threading holds, what a
-stol serves, how it fails, and where it runs.
-[Weavecode](weavecode.md) says what a weave holds.
+stol serves, how it fails, and where it runs. [Weavecode](weavecode.md)
+says what a weave holds.
 
 ## A threading
 
-A threading is everything a host is told, as data: how one weave is
-deployed in one place. This is [`examples/dev.json`](../examples/dev.json),
+A threading is everything you tell a host, as data: how to deploy one
+weave in one place. This is [`examples/dev.json`](../examples/dev.json),
 the threading of
 [`examples/weaves/dev.stol.json`](../examples/weaves/dev.stol.json):
 
@@ -29,10 +29,10 @@ the threading of
 | `weave` | the weave's file, found from the threading's folder |
 | `port` | the port; 3000 when no one says |
 | `listen` | the address; `127.0.0.1` when no one says |
-| `data` | the file the records are kept in, so a restart loses none; memory when no one says |
-| `leaves` | each command by name: what runs, and its time limit (thirty minutes when none is written) |
+| `data` | the file that keeps the records, so a restart loses none; memory when no one says |
+| `leaves` | each command by name: what runs, and its time limit (thirty minutes when no one says) |
 | `token` | the variable holding the one shared token, `{ "env": "STOL_TOKEN" }`; every request but `GET /health` then needs `Authorization: Bearer <token>` |
-| `adapters` | who is told the events: a command, or an address, each with what it `hears`: `"trace"` for the six, one of their types, or a name the weave says ([`adapters/`](../adapters)) |
+| `adapters` | who receives the events: a command, or an address, each with what it `hears`: `"trace"` for the six, one of their types, or a name the weave says ([`adapters/`](../adapters)) |
 | `log_keep` | how much of a command's stderr a record's log keeps; 8 KB when no one says |
 | `image` | the weave's image: on a laptop each command runs in a new container of it |
 | `variables` | the variables a laptop hands that container |
@@ -73,25 +73,26 @@ writes nothing more: every request that would change a record fails, and
 says so, until the stol is started again, when it reads the file as it
 is then.
 
-### Where a command is found
+### Where the host finds a command
 
-The host finds a command in this order: the threading's `leaves`, then
-the file named for it in a `leaves` folder beside the weave. The
-machine's command path is never searched. A host with no command for a
-state that runs one does not start, and says where it looked.
+The host looks for a command first in the threading's `leaves`, then for
+the file named for it in a `leaves` folder beside the weave. The machine's
+command path is never searched. A host with no command for a state that
+runs one does not start, and says where it looked.
 
 ### Who can reach it
 
-A host listens on `127.0.0.1` unless it is told another address: anyone
+A host listens on `127.0.0.1` unless you tell it another address: anyone
 who can reach the port can post a record, and so have a command run.
 `--listen 0.0.0.0` listens on every interface.
 
 ### A stol an app starts
 
-A program that starts a stol passes `--stop-with-stdin`, gives it a pipe as
-its standard input, and holds the other end open. When that end closes,
-because the program closed it, ended or was killed, the stol stops as it
-does when told to terminate, and kills the commands it was running.
+A program that starts a stol passes `--stop-with-stdin`, gives it a pipe
+as its standard input, and holds the other end open. When that end closes,
+because the program closed it or ended, even by a forced shutdown, the
+stol stops as it does when asked to stop, and forces a shutdown of the
+commands still running.
 
 ## What a stol serves
 
@@ -103,20 +104,20 @@ does when told to terminate, and kills the commands it was running.
 | `GET /records/{id}` | one record, with its log |
 | `PATCH /records/{id}` | changes fields of the record, never its state; replies with the record |
 | `DELETE /records/{id}` | the record is no longer held |
-| `GET /weave` | the weave this stol runs, as it was handed it |
+| `GET /weave` | the weave this stol runs, as the stol received it |
 | `GET /health` | running, the build, the weavecode version, the weave's name and SHA-256; needs no token |
 | `GET /.well-known/stol.json` | the manifest |
 
 The body of a post is the record itself, any JSON object.
 `Idempotency-Key` is the post's own ID, a string in double quotes: the
-same key sent again is answered as the first time, and no second record
-is held. With no key, every post is a new record.
+same key sent again gets the same answer as the first time, and the stol
+holds no second record. With no key, every post is a new record.
 
-The body of a patch is a JSON object, laid over the record as a JSON
-Merge Patch (RFC 7396): a field given is set, a field given as `null` is
-removed. A patch cannot name a state. After it the stol tries the ways
-out of the record's state again, so a record that waits in a state with
-no command moves when a `when` now holds:
+The body of a patch is a JSON object, laid over the record as a JSON Merge
+Patch (RFC 7396): it sets a field given, and removes a field given as
+`null`. A patch cannot name a state. After it the stol tries the ways out
+of the record's state again, so a record that waits in a state with no
+command moves when a `when` now holds:
 
 ```bash
 curl -X PATCH localhost:3000/records/1 -H 'content-type: application/json' \
@@ -124,11 +125,12 @@ curl -X PATCH localhost:3000/records/1 -H 'content-type: application/json' \
 curl -X DELETE localhost:3000/records/1
 ```
 
-A patch is refused with 409 while the command of the record's state is
-running: the command was handed the record as it was. A delete is not:
-the record is gone at once, the command is killed (a Worker runs
-none), and its ending moves nothing. A delete is said as the event `gone`, with
-the reason `Deleted`. `PUT` is not served.
+The stol refuses a patch with 409 while the command of the record's state
+is running: the command already has the record from before the patch. It
+does not refuse a delete: the stol lets the record go at once and forces a
+shutdown of the command (a Worker runs none), whose ending moves nothing.
+The stol says a delete as the event `gone`, with the reason `Deleted`.
+`PUT` is not served.
 
 Six events, as CloudEvents, go to the adapters that hear `trace` or
 their type: a record posted, refused, moved or gone, and a command
@@ -147,32 +149,32 @@ ClickHouse, what happened. It reads ClickHouse as the reader
 
 ## When a stol fails
 
-Three things can fail, and each gets its own reply. **Input** goes back
-to the caller: the record is not held, and the reply says why. A
-**local** failure (the store) fails the step, and no move is kept. A
+Three things can fail, and each gets its own reply. **Input** goes back to
+the caller: the record is not held, and the reply says why. A **local**
+failure (the store) fails the step, and the stol keeps no move. A
 **construction** failure stops the process: a stol either starts valid, or
 does not start, and it says every fault it found.
 
-Nothing fails quietly. There is no fourth result that means "nothing
-happened".
+Nothing fails quietly. No fourth result means "nothing happened".
 
 A command still running when the stol stops is never run again. When the
 stol starts again over the same `data`, it says that command failed, so
-the record takes its `failed` way out, or is gone when the state writes
-none (decision 0053). A weave that wants another try writes a way back.
+the record takes its `failed` way out, or the stol lets the record go when
+the state writes none (decision 0053). A weave that wants another try
+writes a way back.
 
 ## Where a stol runs
 
 A weave runs in each of these places; what differs is the threading. A
-Cloudflare Worker is like a web page: it makes requests and runs no
-command (decision 0045), so it runs only a weave whose every state's leaf
-is a request. A weave with a state that runs a command does not start
-there: the Worker, `scripts/deploy` and `stol check --host` (for a
-threading with a `wrangler.jsonc` beside it) each refuse it, naming every
-such state. No leaf is a request until plan item 29.1 is built, so today
-a Worker runs a weave with no command.
+Cloudflare Worker, like a web page, makes requests. It runs no command
+(decision 0045), so it runs only a weave whose every state's leaf is a
+request. A weave with a state that runs a command does not start there:
+the Worker, `scripts/deploy` and `stol check --host` (for a threading with
+a `wrangler.jsonc` beside it) each refuse it, naming every such state. No
+leaf is a request until plan item 29.1 lands, so today a Worker runs a
+weave with no command.
 
-| place | how far it was proved |
+| place | how far the proof goes |
 |---|---|
 | a laptop, the `stol` binary | `./check` on every commit; the examples by hand |
 | a laptop, each command in the weave's image | by test, and once with real Docker |
