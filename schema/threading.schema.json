@@ -61,6 +61,38 @@
                 }
             ]
         },
+        "BodyName": {
+            "description": "A name a model's `body` may write: a property of the chat-completions request at the pin, but the ten stol writes or does not read (`model`, `messages`, `stream`, `stream_options`, `n`, `tools`, `tool_choice`, `functions`, `function_call` and `parallel_tool_calls`).",
+            "enum": [
+                "audio",
+                "frequency_penalty",
+                "logit_bias",
+                "logprobs",
+                "max_completion_tokens",
+                "max_tokens",
+                "metadata",
+                "modalities",
+                "moderation",
+                "prediction",
+                "presence_penalty",
+                "prompt_cache_key",
+                "prompt_cache_options",
+                "prompt_cache_retention",
+                "reasoning_effort",
+                "response_format",
+                "safety_identifier",
+                "seed",
+                "service_tier",
+                "stop",
+                "store",
+                "temperature",
+                "top_logprobs",
+                "top_p",
+                "user",
+                "verbosity",
+                "web_search_options"
+            ]
+        },
         "Duration": {
             "type": "string",
             "description": "A length of time: a whole number and ms, s, m, h or d, as in \"10m\".",
@@ -132,6 +164,187 @@
                     "$ref": "#/$defs/Duration"
                 }
             }
+        },
+        "LlamaCppBody": {
+            "description": "The extensions of llama.cpp a model's `body` may write beside the request's own, when its `service` is `llama.cpp`.",
+            "enum": [
+                "reasoning_format",
+                "chat_template_kwargs"
+            ]
+        },
+        "Model": {
+            "type": "object",
+            "description": "A model a weave asks, as this place asks it: a chat-completions endpoint.",
+            "additionalProperties": false,
+            "properties": {
+                "body": {
+                    "type": "object",
+                    "description": "Laid over the request's body as a merge patch, kept as written: each name a property of the request, or an extension of the model's `service`."
+                },
+                "key": {
+                    "description": "The key, sent as `Authorization: Bearer`, read from the environment; never written here. Left out, no key is sent.",
+                    "$ref": "#/$defs/FromEnv"
+                },
+                "limit": {
+                    "description": "How long an answer may take, as in \"2m\"; a command's, thirty minutes, when left out.",
+                    "$ref": "#/$defs/Duration"
+                },
+                "model": {
+                    "description": "The service's own name for the model, or the variable that holds it.",
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "$ref": "#/$defs/FromEnv"
+                        }
+                    ]
+                },
+                "service": {
+                    "description": "The service the model is, which says the extensions its `body` may write and how its answers are read; left out, the specification alone.",
+                    "enum": [
+                        "openrouter",
+                        "ollama",
+                        "llama.cpp"
+                    ]
+                },
+                "url": {
+                    "description": "The whole address of the chat-completions endpoint, or the variable that holds it.",
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "$ref": "#/$defs/FromEnv"
+                        }
+                    ]
+                }
+            },
+            "required": [
+                "url",
+                "model"
+            ],
+            "allOf": [
+                {
+                    "if": {
+                        "not": {
+                            "required": [
+                                "service"
+                            ]
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "body": {
+                                "propertyNames": {
+                                    "$ref": "#/$defs/BodyName"
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "service": {
+                                "const": "openrouter"
+                            }
+                        },
+                        "required": [
+                            "service"
+                        ]
+                    },
+                    "then": {
+                        "properties": {
+                            "body": {
+                                "propertyNames": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/$defs/BodyName"
+                                        },
+                                        {
+                                            "$ref": "#/$defs/OpenRouterBody"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "service": {
+                                "const": "ollama"
+                            }
+                        },
+                        "required": [
+                            "service"
+                        ]
+                    },
+                    "then": {
+                        "properties": {
+                            "body": {
+                                "propertyNames": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/$defs/BodyName"
+                                        },
+                                        {
+                                            "$ref": "#/$defs/OllamaBody"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "service": {
+                                "const": "llama.cpp"
+                            }
+                        },
+                        "required": [
+                            "service"
+                        ]
+                    },
+                    "then": {
+                        "properties": {
+                            "body": {
+                                "propertyNames": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/$defs/BodyName"
+                                        },
+                                        {
+                                            "$ref": "#/$defs/LlamaCppBody"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            ]
+        },
+        "OllamaBody": {
+            "description": "The extensions of Ollama a model's `body` may write beside the request's own, when its `service` is `ollama`.",
+            "enum": [
+                "keep_alive",
+                "reasoning"
+            ]
+        },
+        "OpenRouterBody": {
+            "description": "The extensions of OpenRouter a model's `body` may write beside the request's own, when its `service` is `openrouter`.",
+            "enum": [
+                "provider",
+                "models",
+                "reasoning",
+                "plugins",
+                "session_id"
+            ]
         }
     },
     "type": "object",
@@ -171,6 +384,13 @@
             "type": "string",
             "description": "How much of the end of one command's stderr is kept, in the record's log and in the events: a whole number and b, kb or mb, as in \"8kb\"; 8kb when left out.",
             "pattern": "^[0-9]+(b|kb|mb)$"
+        },
+        "models": {
+            "type": "object",
+            "description": "Each model the weave asks, by the name it asks: where it is and how it is asked.",
+            "additionalProperties": {
+                "$ref": "#/$defs/Model"
+            }
         },
         "port": {
             "type": "integer",

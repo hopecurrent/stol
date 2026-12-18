@@ -1,0 +1,25 @@
+{
+  "weavecode": 0.1,
+  "reaches": {
+    "models": [
+      "writer"
+    ]
+  },
+  "start": "a",
+  "state": {
+    "a": {
+      "ask": {
+        "model": "writer",
+        "messages": "chat",
+        "system": "brief",
+        "into": "draft"
+      },
+      "move": [
+        {
+          "completed": "b"
+        }
+      ]
+    },
+    "b": {}
+  }
+}

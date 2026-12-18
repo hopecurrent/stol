@@ -1,0 +1,15 @@
+{
+  "weavecode": 0.1,
+  "reaches": {},
+  "start": "a",
+  "state": {
+    "a": {
+      "move": [
+        {
+          "go": "b"
+        }
+      ]
+    },
+    "b": {}
+  }
+}

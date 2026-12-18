@@ -99,3 +99,51 @@ fn stol_ask_body_each_extension_is_a_row_of_the_note() -> Result<(), String> {
     }
     Ok(())
 }
+
+/// The threading's schema, for an editor (decision 0051).
+const THREADING_SCHEMA: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../schema/threading.schema.json"
+);
+
+/// The names the enum of the schema's `$defs.<name>` lists.
+fn listed(schema: &Value, name: &str) -> Result<BTreeSet<String>, String> {
+    let names = schema
+        .pointer(&format!("/$defs/{name}/enum"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("the schema has no enum {name}"))?;
+    Ok(names
+        .iter()
+        .filter_map(Value::as_str)
+        .map(ToString::to_string)
+        .collect())
+}
+
+/// **`STOL-ask-body`.** The threading's schema lets a `body` write what
+/// the threading's `check_body` lets through: the request's names but
+/// the ten refused, and each service's extensions beside them, so an
+/// editor and a stol read a `body` the same way (plan item 40.20).
+#[test]
+fn stol_ask_body_the_threading_schema_lists_the_same_names() -> Result<(), String> {
+    let text = std::fs::read_to_string(THREADING_SCHEMA).map_err(|error| error.to_string())?;
+    let schema: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+    let own: BTreeSet<String> = REQUEST
+        .iter()
+        .filter(|name| !REFUSED.contains(name))
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(listed(&schema, "BodyName")?, own);
+    for service in Service::ALL {
+        let name = match service {
+            Service::OpenRouter => "OpenRouterBody",
+            Service::Ollama => "OllamaBody",
+            Service::LlamaCpp => "LlamaCppBody",
+        };
+        let extended: BTreeSet<String> = extensions(service)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(listed(&schema, name)?, extended, "{service}");
+    }
+    Ok(())
+}

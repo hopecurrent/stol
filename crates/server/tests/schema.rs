@@ -22,6 +22,8 @@ type TestResult = Result<(), Box<dyn Error>>;
 /// The bad weaves the schema passes: each breaks a rule that needs more of
 /// the weave than one value's shape. `stol check` says each.
 const NOT_OF_SHAPE: &[&str] = &[
+    // `reaches` at the top and the `ask` in a state, side by side.
+    "ask-not-reached.json",
     "beside-command.json",
     "dead-after-command.json",
     "dead-way-out.json",

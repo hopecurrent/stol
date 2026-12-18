@@ -1,0 +1,90 @@
+{
+  "weavecode": 0.1,
+  "why": "An idea is drafted by a model, and asked again when the service says to wait.",
+  "reaches": {
+    "models": [
+      "writer",
+      "editor"
+    ]
+  },
+  "start": "drafting",
+  "state": {
+    "drafting": {
+      "why": "The model drafts the idea, with the brief as its instructions.",
+      "ask": {
+        "model": "writer",
+        "system": "brief",
+        "prompt": "idea",
+        "into": "draft",
+        "usage": "spent"
+      },
+      "move": [
+        {
+          "completed": "editing"
+        },
+        {
+          "failed": "waiting",
+          "when": {
+            "eq": [
+              {
+                "query": "ended"
+              },
+              "limited"
+            ]
+          }
+        },
+        {
+          "failed": "sent-back",
+          "when": {
+            "eq": [
+              {
+                "query": "ended"
+              },
+              "refused"
+            ]
+          }
+        },
+        {
+          "failed": "broken"
+        }
+      ]
+    },
+    "editing": {
+      "why": "A second model reads the conversation so far.",
+      "ask": {
+        "model": "editor",
+        "messages": "chat",
+        "into": "edited"
+      },
+      "move": [
+        {
+          "completed": "drafted"
+        },
+        {
+          "failed": "broken"
+        }
+      ]
+    },
+    "waiting": {
+      "why": "The service said to wait.",
+      "move": [
+        {
+          "after": "1m",
+          "go": "drafting"
+        }
+      ]
+    },
+    "drafted": {
+      "why": "The draft is in `draft`.",
+      "rests": "finished"
+    },
+    "sent-back": {
+      "why": "The service refused the question.",
+      "rests": "returned"
+    },
+    "broken": {
+      "why": "No answer could be had.",
+      "rests": "failed"
+    }
+  }
+}

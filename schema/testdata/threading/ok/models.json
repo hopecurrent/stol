@@ -1,0 +1,68 @@
+{
+  "weave": "draft.stol.json",
+  "models": {
+    "writer": {
+      "url": {
+        "env": "MODEL_URL"
+      },
+      "model": "llama3.2",
+      "key": {
+        "env": "MODEL_KEY"
+      },
+      "limit": "2m"
+    },
+    "plain": {
+      "url": "https://models.example/v1/chat/completions",
+      "model": {
+        "env": "MODEL_NAME"
+      },
+      "body": {
+        "temperature": 0.2,
+        "max_completion_tokens": 800
+      }
+    },
+    "local": {
+      "url": "http://localhost:11434/v1/chat/completions",
+      "model": "gpt-oss:20b",
+      "service": "ollama",
+      "body": {
+        "keep_alive": "10m",
+        "reasoning": {
+          "effort": "low"
+        },
+        "max_tokens": 400
+      }
+    },
+    "routed": {
+      "url": "https://openrouter.example/api/v1/chat/completions",
+      "model": "a/b",
+      "key": {
+        "env": "ROUTER_KEY"
+      },
+      "service": "openrouter",
+      "body": {
+        "provider": {
+          "only": [
+            "x"
+          ]
+        },
+        "models": [
+          "a/c"
+        ],
+        "session_id": "s",
+        "max_tokens": 400
+      }
+    },
+    "served": {
+      "url": "http://localhost:8080/v1/chat/completions",
+      "model": "m",
+      "service": "llama.cpp",
+      "body": {
+        "reasoning_format": "none",
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        }
+      }
+    }
+  }
+}

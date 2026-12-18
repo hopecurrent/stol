@@ -1429,10 +1429,11 @@ the line.
   keys of a command's answer refused for an ask, and the other way round; an ask with no answer
   left ends `unanswered`, and the case says so. Brief:
   `design/work/40.19-stol-test-stands-in-for-an-ask.md`. Blocked by 40.3 and 40.10. Size XS.
-- [ ] **40.20** — The schemas: `schema/weavecode.schema.json` takes `ask` and `reaches`,
+- [x] **40.20** — The schemas: `schema/weavecode.schema.json` takes `ask` and `reaches`,
   `schema/threading.schema.json` takes `models` with `service` and `body`, and
   `schema/case.schema.json` takes the answer for an ask, `recorded` among it, with examples the
-  readers read the same way. Blocked by 40.11, 40.12 and 40.19. Size XS.
+  readers read the same way. Brief:
+  `design/work/40.20-the-schemas-take-ask.md`. Blocked by 40.11, 40.12 and 40.19. Size XS.
 - [ ] **40.21** — A Worker sends the request with its own `fetch` and runs the contract's cases
   for an ask; a weave whose only calls are asks starts on a Worker. Blocked by 40.16. Size XS.
 - [ ] **40.22** — The guides: "Asking a model" in `guides/weavecode.md` (the call, the nine
