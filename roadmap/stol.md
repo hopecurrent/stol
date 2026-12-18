@@ -1418,11 +1418,11 @@ the line.
 - [x] **40.17** — A stol does not start with a model its weave reaches and its threading does
   not bind, and `stol check --host` says so first, in the same words. Brief:
   `design/work/40.17-a-model-not-bound-stops-the-start.md`. Blocked by 40.11 and 40.12. Size XS.
-- [ ] **40.18** — `stol check` prints what a weave reaches; with `--host`, each model's
+- [x] **40.18** — `stol check` prints what a weave reaches; with `--host`, each model's
   address, or `$NAME` when a variable holds it, its key's variable by name, its `service`, and a
   warning for a model with no token cap, or, for an `ollama` model, one whose cap is only
   `max_completion_tokens` (0059, point 12, as corrected). `--json` says the same as data.
-  Blocked by 40.17. Size XS.
+  Brief: `design/work/40.18-check-says-what-a-weave-reaches.md`. Blocked by 40.17. Size XS.
 - [ ] **40.19** — `stol test` stands in for an ask: `reply` and `usage`; `ended`, `status` and
   `wait`, any of the nine words; or `recorded`, a file read through 40.10 (0059, point 18). The
   keys of a command's answer refused for an ask, and the other way round; an ask with no answer
