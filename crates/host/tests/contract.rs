@@ -5,7 +5,10 @@
 //! request with the time of a clock that moves only when a case lets time
 //! pass, wakes it when that time comes, and says how each command ended as
 //! a process would say it, once: an ending the store could not keep the
-//! host says again itself, at the wake it asks for (finding 130). The store is the engine's store in memory, one
+//! host says again itself, at the wake it asks for (finding 130). Each
+//! request an ask makes is answered as the address the laptop's test
+//! serves would answer it ([`contract::answers`]), once, at the step that
+//! ends what was started. The store is the engine's store in memory, one
 //! of whose writes fails when a case says ([`contract::Flaky`]). The cases
 //! are in `support/contract.rs`, which the laptop's and the Worker's tests
 //! run too.
@@ -13,18 +16,20 @@
 #[path = "support/contract.rs"]
 mod contract;
 
+use std::collections::BTreeMap;
 use std::error::Error;
 
 use serde_json::{Value, json};
 use stol_engine::define::{Weave, read_duration};
 use stol_engine::{Line, Started};
+use stol_host::ask::{self, Answer};
 use stol_host::event::LOG_KEEP;
 use stol_host::host::{End, Host, Ran, Told, placed, reasons};
 use stol_host::request::Request;
 use stol_host::serve::{WeaveId, command_not_started, command_out_of_time};
-use stol_host::threading::{Adapter, Token};
+use stol_host::threading::{Adapter, SettledModel, Token};
 
-use contract::{Asked, Breaker, Case, Clock, Due, Ends, Flaky, Place, Sent};
+use contract::{Answers, Asked, Breaker, Case, Clock, Due, Ends, Flaky, Place, Sent};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -46,6 +51,8 @@ struct Alone {
     events: Vec<String>,
     /// Each command started, by its leaf, with its record.
     started: Vec<(String, Value)>,
+    /// Each request an ask made and not yet answered.
+    requests: Vec<ask::Request>,
 }
 
 impl Alone {
@@ -66,14 +73,24 @@ impl Alone {
             adapters: vec![adapter],
             log_keep: LOG_KEEP,
         };
+        let model = SettledModel {
+            url: format!("{}{}", contract::ENDPOINT, contract::MODEL_PATH),
+            model: contract::MODEL_NAME.to_string(),
+            key: None,
+            limit: contract::MODEL_LIMIT,
+            service: None,
+            body: serde_json::Map::new(),
+        };
+        let models = BTreeMap::from([(contract::MODEL.to_string(), model)]);
         let breaker = Breaker::default();
         Ok(Self {
-            host: Host::new(stol, Flaky::new(breaker.clone()), told)?,
+            host: Host::new(stol, Flaky::new(breaker.clone()), told)?.with_models(models),
             breaker,
             clock: Clock::default(),
             running: Vec::new(),
             events: Vec::new(),
             started: Vec::new(),
+            requests: Vec::new(),
         })
     }
 
@@ -89,6 +106,9 @@ impl Alone {
                 self.start(started);
             }
         }
+        let (requests, wake) = self.host.requests(self.clock.now);
+        self.clock.sooner(wake);
+        self.requests.extend(requests);
         self.events
             .extend(self.host.deliveries().into_iter().map(|said| said.body));
         // The log is the place's own, and not part of the contract.
@@ -189,6 +209,29 @@ impl Place for Alone {
             let limit = contract::leaf(&line).map_or("", |leaf| leaf.limit);
             self.ended(number, ran(contract::ends(&line), limit));
         }
+        for request in std::mem::take(&mut self.requests) {
+            let answer = match contract::answers(&request.body) {
+                Answers::Came {
+                    status,
+                    headers,
+                    body,
+                } => Answer::Came {
+                    status,
+                    headers: headers
+                        .into_iter()
+                        .map(|(name, value)| (name.to_string(), value.to_string()))
+                        .collect(),
+                    body,
+                },
+                Answers::Late => Answer::NoneCame {
+                    why: "no answer within its limit".to_string(),
+                    limit_passed: true,
+                },
+            };
+            let (_, wake) = self.host.answered(request.number, &answer, self.clock.now);
+            self.clock.sooner(wake);
+            self.carry_out();
+        }
         Ok(())
     }
 
@@ -252,6 +295,16 @@ cases![
     stol_patch_a_patch_while_a_command_runs,
     stol_delete_a_record_deleted,
     stol_delete_a_delete_while_a_command_runs,
+    stol_ask_ends_an_ask_that_completed,
+    stol_ask_ends_an_ask_refused,
+    stol_ask_ends_an_ask_limited,
+    stol_ask_ends_an_ask_spent,
+    stol_ask_ends_an_ask_cut,
+    stol_ask_ends_an_ask_empty,
+    stol_ask_ends_an_ask_malformed,
+    stol_ask_ends_an_ask_unanswered,
+    stol_ask_ends_an_ask_timeout,
+    stol_ask_ends_an_ask_unasked,
 ];
 
 /// **Decision 0035, point 5.** Every case of the contract is run here, and

@@ -1414,9 +1414,9 @@ the line.
   model's limit, the reply read to 1 MiB, the status, the headers and the body said back; with
   or without an `image`. In `crates/server/src/stol.rs` and a new `crates/server/src/ask.rs`.
   Brief: `design/work/40.15-the-laptop-sends-the-request.md`. Blocked by 40.14. Size XS.
-- [ ] **40.16** — The contract every place passes gains cases for an ask, against an address
+- [x] **40.16** — The contract every place passes gains cases for an ask, against an address
   the test serves, one for each word an answer can give; the Worker skips them until 40.21.
-  Blocked by 40.15. Size XS.
+  Brief: `design/work/40.16-the-contract-asks.md`. Blocked by 40.15. Size XS.
 - [x] **40.17** — A stol does not start with a model its weave reaches and its threading does
   not bind, and `stol check --host` says so first, in the same words. Brief:
   `design/work/40.17-a-model-not-bound-stops-the-start.md`. Blocked by 40.11 and 40.12. Size XS.

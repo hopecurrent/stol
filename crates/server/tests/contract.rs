@@ -7,7 +7,10 @@
 //! threading is run with `sh -c`, as it is written, after a line that says
 //! what it was handed; the program that is not there is run as a list, and
 //! never starts. Each event is handed to one adapter, a command that
-//! writes it to a file. The store is in memory, one of whose writes fails
+//! writes it to a file. The model the weave asks is served by the test on
+//! a free local port, answering each request as the contract says
+//! ([`contract::answers`]), and the laptop sends to it over real HTTP. The
+//! store is in memory, one of whose writes fails
 //! when a case says ([`contract::Flaky`]). The cases are
 //! `crates/host/tests/support/contract.rs`, which the host alone and the
 //! Worker run too.
@@ -15,18 +18,23 @@
 #[path = "../../host/tests/support/contract.rs"]
 mod contract;
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use axum::body::Bytes;
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
 use serde_json::{Value, json};
 use stol_engine::define::{Weave, read_duration};
+use stol_host::ask::{Model, ModelValue};
 use stol_host::host::reasons;
-use stol_host::threading::{Adapter, Token};
+use stol_host::threading::{Adapter, Token, UrlValue};
 use stol_server::command::{Leaf, Leaves};
 use stol_server::stol::{self, HostConfig, RunningStol};
 
-use contract::{Asked, Breaker, Case, Flaky, Place, Sent};
+use contract::{Answers, Asked, Breaker, Case, Flaky, Place, Sent};
 
 type Failure = Box<dyn Error + Send + Sync>;
 type TestResult = Result<(), Failure>;
@@ -76,6 +84,41 @@ impl Drop for Scratch {
     }
 }
 
+/// The model the contract's weave asks, served on a free local port: each
+/// request answered as [`contract::answers`] says, one past the model's
+/// limit by a wait well past it. Its address.
+async fn a_model() -> Result<String, Failure> {
+    let answer = |body: Bytes| async move {
+        match contract::answers(&body) {
+            Answers::Came {
+                status,
+                headers,
+                body,
+            } => {
+                let status = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
+                let mut response = (status, body).into_response();
+                for (name, value) in headers {
+                    if let (Ok(name), Ok(value)) = (name.parse(), value.parse()) {
+                        let _ = response
+                            .headers_mut()
+                            .insert::<axum::http::HeaderName>(name, value);
+                    }
+                }
+                response
+            }
+            Answers::Late => {
+                tokio::time::sleep(contract::MODEL_LIMIT * 10).await;
+                StatusCode::OK.into_response()
+            }
+        }
+    };
+    let app = axum::Router::new().route(contract::MODEL_PATH, axum::routing::post(answer));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    Ok(format!("http://{address}{}", contract::MODEL_PATH))
+}
+
 /// The laptop serving the contract's stol, and where it writes.
 struct Laptop {
     stol: RunningStol,
@@ -106,7 +149,16 @@ impl Laptop {
             "command": format!("cat >> {events}; echo >> {events}"),
             "hears": ["trace"]
         }))?;
+        let model = Model {
+            url: UrlValue::Text(a_model().await?),
+            model: ModelValue::Text(contract::MODEL_NAME.to_string()),
+            key: None,
+            limit: contract::MODEL_LIMIT,
+            service: None,
+            body: serde_json::Map::new(),
+        };
         let config = HostConfig {
+            models: BTreeMap::from([(contract::MODEL.to_string(), model)]),
             leaves,
             folder: Some(scratch.0.clone()),
             token: case.token.and_then(Token::new),
@@ -280,6 +332,16 @@ cases![
     stol_patch_a_patch_while_a_command_runs,
     stol_delete_a_record_deleted,
     stol_delete_a_delete_while_a_command_runs,
+    stol_ask_ends_an_ask_that_completed,
+    stol_ask_ends_an_ask_refused,
+    stol_ask_ends_an_ask_limited,
+    stol_ask_ends_an_ask_spent,
+    stol_ask_ends_an_ask_cut,
+    stol_ask_ends_an_ask_empty,
+    stol_ask_ends_an_ask_malformed,
+    stol_ask_ends_an_ask_unanswered,
+    stol_ask_ends_an_ask_timeout,
+    stol_ask_ends_an_ask_unasked,
 ];
 
 /// **Decision 0035, point 5.** Every case of the contract is run on the

@@ -40,6 +40,15 @@
 //! - **Time.** The host alone and the Worker are handed a clock that
 //!   moves only when a case lets time pass; the laptop's is real. A wait
 //!   ([`WAIT`]) is short, and the time let pass after it is long.
+//! - **Asks** (`STOL-ask`, decisions 0058 and 0059). A state asks the
+//!   model [`MODEL`], which every place binds, for the word the record
+//!   holds, and the model answers each word one way ([`answers`]): with a
+//!   reply, with each status an answer's word comes from, with what is not
+//!   JSON, or past the model's limit ([`MODEL_LIMIT`]). The laptop sends
+//!   each request to an address its test serves, which answers so; the host
+//!   alone is told what came back, as that address would say it. A Worker
+//!   sends no ask yet (plan item 40.21): a case that needs one
+//!   ([`Case::needs_ask`]) is not the Worker's either.
 //! - **The store failing.** A write that fails is a step's one write
 //!   ([`Keep::one_write`](stol_host::keep::Keep::one_write)) that keeps
 //!   nothing: a [`Flaky`] store in memory on the host alone and on the
@@ -97,12 +106,16 @@ pub const ABSENT: &str = "/no/such/program";
 /// command runs that command, and goes to `done` when it completed and to
 /// `failed` when it failed; from `doomed` a failed command has nowhere to
 /// go. One sent to `waiting` goes to `done` once [`WAIT`] has passed; one
-/// sent to `asking` goes to `done` once it has an `answer`.
+/// sent to `asking` goes to `done` once it has an `answer`. One sent to
+/// `drafting` asks [`MODEL`] for its `word`, and goes to `done` when the ask
+/// completed and to `failed` when it failed.
 pub const WEAVE: &str = r#"{
   "weavecode": 0.1,
+  "reaches": { "models": ["writer"] },
   "start": "inbox",
   "state": {
     "inbox": {},
+    "drafting": { "ask": { "model": "writer", "prompt": "word", "into": "reply" }, "move": [{ "completed": "done" }, { "failed": "failed" }] },
     "completes": { "run": "completes", "move": [{ "completed": "done" }, { "failed": "failed" }] },
     "fails": { "run": "fails", "move": [{ "completed": "done" }, { "failed": "failed" }] },
     "outlives": { "run": "outlives", "move": [{ "completed": "done" }, { "failed": "failed" }] },
@@ -129,6 +142,87 @@ pub const WITHOUT_COMMANDS: &str = r#"{
     "failed": {}
   }
 }"#;
+
+/// The model the contract's weave asks, by the name every place binds.
+pub const MODEL: &str = "writer";
+
+/// The service's own name for [`MODEL`], sent as the request's `model`.
+pub const MODEL_NAME: &str = "contract-model";
+
+/// The path of the address a place's test serves the model at.
+pub const MODEL_PATH: &str = "/v1/chat/completions";
+
+/// How long an answer from [`MODEL`] is waited for, as every place binds
+/// it: the word `timeout` is answered past it.
+pub const MODEL_LIMIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// How [`MODEL`] answers a request, as the address a test serves says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answers {
+    /// An answer comes: its status, its headers and its body.
+    Came {
+        /// Its status.
+        status: u16,
+        /// Its headers, each a name and a value.
+        headers: Vec<(&'static str, &'static str)>,
+        /// Its body.
+        body: Vec<u8>,
+    },
+    /// No answer comes within [`MODEL_LIMIT`].
+    Late,
+}
+
+/// **`STOL-ask-ends`.** How [`MODEL`] answers the request whose `body` is
+/// sent: by the word its one message asks, one answer for each word an
+/// answer can give (decision 0059, the table of endings). Each is written
+/// here, and is not a recording.
+#[must_use]
+pub fn answers(body: &[u8]) -> Answers {
+    let sent: Value = serde_json::from_slice(body).unwrap_or_default();
+    let word = sent["messages"][0]["content"].as_str().unwrap_or_default();
+    let reply = |content: &str, finish: &str| {
+        json!({
+            "id": "chatcmpl-1",
+            "model": MODEL_NAME,
+            "choices": [{
+                "index": 0,
+                "message": { "role": "assistant", "content": content },
+                "finish_reason": finish
+            }],
+            "usage": { "prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3 }
+        })
+    };
+    let error =
+        |code: Value| json!({ "error": { "message": "said", "type": "said", "code": code } });
+    let json = ("content-type", "application/json");
+    let (status, headers, body) = match word {
+        "completed" => (200, vec![json], reply("a reply", "stop")),
+        "refused" => (400, vec![json], error(Value::Null)),
+        "limited" => (
+            429,
+            vec![json, ("retry-after", "7")],
+            error(json!("rate_limit_exceeded")),
+        ),
+        "spent" => (402, vec![json], error(json!(402))),
+        "cut" => (200, vec![json], reply("a rep", "length")),
+        "empty" => (200, vec![json], reply("", "stop")),
+        "malformed" => {
+            let body = b"not a reply".to_vec();
+            return Answers::Came {
+                status: 200,
+                headers: vec![("content-type", "text/plain")],
+                body,
+            };
+        }
+        "unanswered" => (500, vec![json], error(Value::Null)),
+        _ => return Answers::Late,
+    };
+    Answers::Came {
+        status,
+        headers,
+        body: body.to_string().into_bytes(),
+    }
+}
 
 /// How a command comes to its end, as the process that runs it would say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,6 +359,16 @@ impl Asked {
             key: Some(format!("\"{id}\"")),
             body: json!({ "id": id }).to_string().into_bytes(),
             ..Self::new("POST", &target)
+        }
+    }
+
+    /// `POST /records` of `record`, as JSON, with `id` as its
+    /// `Idempotency-Key`, sent to `state`.
+    #[must_use]
+    pub fn posting(id: &str, state: &str, record: &Value) -> Self {
+        Self {
+            body: record.to_string().into_bytes(),
+            ..Self::post(id, Some(state))
         }
     }
 
@@ -499,6 +603,9 @@ pub struct Case {
     /// Whether a command is run as a program in it: a place that runs no
     /// command, a Worker, does not run it (decision 0045).
     pub needs_command: bool,
+    /// Whether a model is asked in it: a place that sends no ask yet, a
+    /// Worker, does not run it (plan item 40.21).
+    pub needs_ask: bool,
 }
 
 /// How a place takes a case's steps.
@@ -662,6 +769,16 @@ pub fn cases() -> Vec<Case> {
         a_patch_while_a_command_runs(),
         a_record_deleted(),
         a_delete_while_a_command_runs(),
+        an_ask("stol_ask_ends_an_ask_that_completed", "completed"),
+        an_ask("stol_ask_ends_an_ask_refused", "refused"),
+        an_ask("stol_ask_ends_an_ask_limited", "limited"),
+        an_ask("stol_ask_ends_an_ask_spent", "spent"),
+        an_ask("stol_ask_ends_an_ask_cut", "cut"),
+        an_ask("stol_ask_ends_an_ask_empty", "empty"),
+        an_ask("stol_ask_ends_an_ask_malformed", "malformed"),
+        an_ask("stol_ask_ends_an_ask_unanswered", "unanswered"),
+        an_ask("stol_ask_ends_an_ask_timeout", "timeout"),
+        an_ask_unasked(),
     ]
 }
 
@@ -684,7 +801,7 @@ pub fn case(name: &str) -> Result<Case, String> {
 pub fn without_commands() -> Vec<Case> {
     cases()
         .into_iter()
-        .filter(|case| !case.needs_command)
+        .filter(|case| !case.needs_command && !case.needs_ask)
         .map(|case| {
             if case.token.is_some() {
                 a_post_with_no_token(WITHOUT_COMMANDS)
@@ -714,6 +831,7 @@ fn plain(name: &'static str, steps: Vec<Step>, events: Vec<Value>, held: Value) 
         started: Vec::new(),
         held,
         needs_command: false,
+        needs_ask: false,
     }
 }
 
@@ -980,6 +1098,7 @@ fn commanded(
             .collect(),
         held,
         needs_command: true,
+        needs_ask: false,
     }
 }
 
@@ -1281,6 +1400,7 @@ fn a_patch_while_a_command_runs() -> Case {
         started: vec![("lingers".to_string(), json!({ "id": "l1" }))],
         held: json!([held("1", "done", "l1")]),
         needs_command: true,
+        needs_ask: false,
     }
 }
 
@@ -1345,6 +1465,7 @@ fn a_delete_while_a_command_runs() -> Case {
         started: vec![("lingers".to_string(), json!({ "id": "l1" }))],
         held: json!([]),
         needs_command: true,
+        needs_ask: false,
     }
 }
 
@@ -1560,5 +1681,134 @@ impl<T> Clock<T> {
                 None
             }
         }
+    }
+}
+
+/// How the ask of a record that asks `word` is said ended, its `exit`,
+/// `stderr` and `message` as the host says them: the status of the answer
+/// where a command's exit is, and what the log keeps of it where a stderr
+/// is (decision 0058, point 12; decision 0059, point 13).
+fn ask_ended(word: &str) -> Value {
+    let ended = |data: Value| {
+        let mut said = json!({ "from": "drafting", "command": format!("ask {MODEL}") });
+        if let (Some(said), Value::Object(data)) = (said.as_object_mut(), data) {
+            said.extend(data);
+        }
+        said
+    };
+    // What the log keeps of an error: its `code`, when it has one, its
+    // `message` and its `type`.
+    let error = |code: &str| {
+        let code = if code.is_empty() {
+            String::new()
+        } else {
+            format!(r#""code":{code},"#)
+        };
+        format!(r#"{{"error":{{{code}"message":"said","type":"said"}}}}"#)
+    };
+    match word {
+        "completed" => ended(json!({
+            "exit": 200,
+            "stderr": format!(r#"{{"finish_reason":"stop","id":"chatcmpl-1","model":"{MODEL_NAME}"}}"#)
+        })),
+        "refused" => ended(json!({ "exit": 400, "stderr": error(""), "message": "ended refused" })),
+        "limited" => ended(json!({
+            "exit": 429,
+            "stderr": error(r#""rate_limit_exceeded""#),
+            "message": "ended limited"
+        })),
+        "spent" => ended(json!({ "exit": 402, "stderr": error("402"), "message": "ended spent" })),
+        "cut" => ended(json!({
+            "exit": 200,
+            "stderr": format!(r#"{{"finish_reason":"length","id":"chatcmpl-1","model":"{MODEL_NAME}"}}"#),
+            "message": "ended cut"
+        })),
+        "empty" => ended(json!({
+            "exit": 200,
+            "stderr": format!(r#"{{"finish_reason":"stop","id":"chatcmpl-1","model":"{MODEL_NAME}"}}"#),
+            "message": "ended empty"
+        })),
+        "malformed" => ended(json!({
+            "exit": 200,
+            "stderr": r#"{"body":"not a reply"}"#,
+            "message": "ended malformed"
+        })),
+        "unanswered" => {
+            ended(json!({ "exit": 500, "stderr": error(""), "message": "ended unanswered" }))
+        }
+        "timeout" => ended(json!({ "reason": "TimedOut", "message": "ended timeout" })),
+        _ => ended(json!({
+            "stderr": r#"{"message":"the record has no field \"word\""}"#,
+            "message": "ended unasked"
+        })),
+    }
+}
+
+/// **`STOL-ask`** / **`STOL-ask-ends`.** A record sent to `drafting` asks
+/// [`MODEL`] for `word`, sent as the one message; the model answers as
+/// [`answers`] says. The ask is said started and ended as a command is, as
+/// `ask writer`, and the record moves: to `done` with the reply's text in
+/// `reply` when the ask completed, to `failed` as it was for every other
+/// word, said `TimedOut` for `timeout`.
+fn an_ask(name: &'static str, word: &str) -> Case {
+    let record = json!({ "id": "a1", "word": word });
+    let (to, reason, after) = match word {
+        "completed" => (
+            "done",
+            "Completed",
+            json!({ "id": "a1", "word": word, "reply": "a reply" }),
+        ),
+        "timeout" => ("failed", "TimedOut", record.clone()),
+        _ => ("failed", "Failed", record.clone()),
+    };
+    Case {
+        name,
+        token: None,
+        steps: vec![
+            Step::Send(
+                Asked::posting("a1", "drafting", &record),
+                Reply::json(201, id("1")),
+            ),
+            Step::End { said: 1 },
+        ],
+        events: vec![
+            posted("1", "drafting"),
+            started("1", "drafting", &format!("ask {MODEL}")),
+            event("command.ended", "1", ask_ended(word)),
+            moved("1", "drafting", to, reason),
+        ],
+        started: Vec::new(),
+        held: json!([{ "id": "1", "state": to, "record": after }]),
+        needs_command: false,
+        needs_ask: true,
+    }
+}
+
+/// **`STOL-ask-ends`.** A record that lacks the field its ask reads is
+/// asked nothing: its ask ends `unasked` at once, said why, and the record
+/// takes its failed way out as it was.
+fn an_ask_unasked() -> Case {
+    let record = json!({ "id": "a1" });
+    Case {
+        name: "stol_ask_ends_an_ask_unasked",
+        token: None,
+        steps: vec![
+            Step::Send(
+                Asked::posting("a1", "drafting", &record),
+                Reply::json(201, id("1")),
+            ),
+            Step::Pass(10),
+            Step::End { said: 1 },
+        ],
+        events: vec![
+            posted("1", "drafting"),
+            started("1", "drafting", &format!("ask {MODEL}")),
+            event("command.ended", "1", ask_ended("unasked")),
+            moved("1", "drafting", "failed", "Failed"),
+        ],
+        started: Vec::new(),
+        held: json!([{ "id": "1", "state": "failed", "record": record }]),
+        needs_command: false,
+        needs_ask: true,
     }
 }

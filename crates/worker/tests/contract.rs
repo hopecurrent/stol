@@ -15,7 +15,8 @@
 //! it is refused the contract's weave, which has commands, and runs every
 //! case that needs no command run as a program over the same weave
 //! without its commands ([`contract::without_commands`]). A case that
-//! needs one is not this place's.
+//! needs one is not this place's. Nor, until plan item 40.21, is a case
+//! that asks a model: a Worker sends no ask yet.
 
 mod support;
 
@@ -232,8 +233,9 @@ cases![
 ];
 
 /// **Decision 0035, point 5** / **`STOL-worker-requests`**. Every case of
-/// the contract that needs no command run as a program is run on the
-/// Worker, and nothing else is; the rest each run a command.
+/// the contract that needs no command run as a program and asks no model is
+/// run on the Worker, and nothing else is; the rest each run a command, or
+/// ask a model, which a Worker does from plan item 40.21.
 #[test]
 fn decision_0035_every_case_without_a_command_is_run_on_the_worker() {
     let mut run = RUN.to_vec();
@@ -249,9 +251,9 @@ fn decision_0035_every_case_without_a_command_is_run_on_the_worker() {
         .filter(|case| !RUN.contains(&case.name))
         .map(|case| case.name)
         .collect();
-    assert_eq!(not_run.len(), 9, "{not_run:?}");
+    assert_eq!(not_run.len(), 19, "{not_run:?}");
     for name in not_run {
-        assert!(contract::case(name).is_ok_and(|case| case.needs_command));
+        assert!(contract::case(name).is_ok_and(|case| case.needs_command || case.needs_ask));
     }
 }
 
