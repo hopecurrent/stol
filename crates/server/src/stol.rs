@@ -436,7 +436,9 @@ where
 /// `id` is the stol's name and the address, and its `endpoint` the address.
 ///
 /// A store that already holds records is carried on with: what is due is
-/// stepped at once.
+/// stepped at once. The store is held as long as the stol runs: a
+/// [`Journal`](crate::journal::Journal) holds its own lock with it
+/// (`STOL-writer`).
 ///
 /// # Errors
 ///

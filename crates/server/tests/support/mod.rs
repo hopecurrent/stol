@@ -1,5 +1,6 @@
 //! A store in memory that fails when a test tells it to, for what a host
-//! does then; and the time a served `since` says.
+//! does then; the time a served `since` says; and what stol printed with
+//! each path written with `/`.
 
 // Each test file uses its own part of this.
 #![allow(dead_code)]
@@ -167,4 +168,23 @@ pub fn millis_of(since: &str) -> Option<u64> {
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     let days = (era * 146_097 + day_of_era).checked_sub(719_468)?;
     Some(((days * 24 + hour) * 60 + minute) * 60_000 + second * 1_000 + milli)
+}
+
+/// What stol printed, `said`, with each `\` of a path written `/`.
+/// Windows joins the parts of a path with `\`, and Unix with `/`; what is
+/// said of a file names it either way, and these tests write `/`. Nothing
+/// stol prints in them holds a `\` of its own.
+#[must_use]
+pub fn slashed(said: &[u8]) -> String {
+    String::from_utf8_lossy(said).replace('\\', "/")
+}
+
+/// What stol printed as JSON, `said`, read, each `\` of a path in it,
+/// `\\` in JSON's text, written `/`, as [`slashed`] writes it.
+///
+/// # Errors
+///
+/// When `said` is not JSON.
+pub fn slashed_json(said: &[u8]) -> serde_json::Result<Value> {
+    serde_json::from_str(&String::from_utf8_lossy(said).replace("\\\\", "/"))
 }

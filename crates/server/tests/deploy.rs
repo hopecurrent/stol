@@ -9,12 +9,21 @@
 //! Nothing is deployed. `fly`, `wrangler` and `curl` are stand-ins,
 //! small sh scripts first on the script's `PATH`: each writes its name and
 //! its arguments to a log and answers what the test hands it in a variable.
-//! So the tests count and check every command the script runs, and need no
-//! account, no network and no Docker. `jq` and the SHA-256 tool are the
-//! machine's own.
+//! The script is run by `sh`, and `sh` finds each by its name on every
+//! system, so each is a program made with `program::program`. So the tests
+//! count and check every command the script runs, and need no account, no
+//! network and no Docker.
+//!
+//! `jq` and the SHA-256 tool are the machine's own. The script cannot run
+//! without `jq` (its `needs` line), so a test of a run that reaches `jq`
+//! fails on a machine without it, saying so: it is never passed unrun.
+//! `scripts/setup` installs `jq` on macOS and Linux, and `scripts/setup
+//! --check` names it when it is missing; GitHub's runners have it.
+
+#[path = "support/program.rs"]
+mod program;
 
 use std::error::Error;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -53,27 +62,50 @@ printf '%s' "$FAKE_HEALTH""#,
     ),
 ];
 
+/// The folders of the system's own tools, as `sh` names them, which the
+/// script's `PATH` holds after the stand-ins: `grep`, `cut`, the SHA-256
+/// tool and the rest a `sh` script uses, and no `fly`, `wrangler` or `jq`
+/// a person installed. On Windows, Git's `sh` reads `/usr/bin` and `/bin`
+/// as its own folder of tools, and a `/sbin` it does not have as nothing.
+const SYSTEM: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+
 /// A folder in the temporary directory, removed when dropped: `bin/` with
-/// the stand-ins and `jq`, the log they write, and any weave directory a
-/// test makes.
+/// the stand-ins, and `jq` for a place made with [`Place::new`], the log
+/// they write, and any weave directory a test makes.
 struct Place(PathBuf);
 
 impl Place {
+    /// A place whose `bin/` holds the stand-ins and the machine's own
+    /// `jq`: what a run that reaches `jq` needs.
     fn new(test: &str) -> Result<Self, Box<dyn Error>> {
+        let place = Self::stand_ins(test)?;
+        // The machine's own `jq`, on the script's `PATH` beside the
+        // stand-ins: a program that runs it with what it is handed.
+        let jq = found("jq").ok_or(
+            "jq, which scripts/deploy runs, is not on this machine's PATH, so this test of \
+             scripts/deploy cannot run here: scripts/setup installs it on macOS and Linux, and \
+             scripts/setup --check names what is missing",
+        )?;
+        program::program(
+            place.0.join("bin/jq"),
+            &format!("exec {} \"$@\"", program::word(jq)),
+        )?;
+        Ok(place)
+    }
+
+    /// A place whose `bin/` holds the stand-ins alone: for a run that ends
+    /// before the script asks for `jq`.
+    fn stand_ins(test: &str) -> Result<Self, Box<dyn Error>> {
         let root = std::env::temp_dir().join(format!("stol-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let bin = root.join("bin");
         std::fs::create_dir_all(&bin)?;
         for (name, answer) in FAKES {
             let script = format!(
-                "#!/bin/sh\n{{ printf '%s\\037' {name} \"$@\"; printf '\\036'; }} >> \"$FAKE_LOG\"\n{answer}\n"
+                "{{ printf '%s\\037' {name} \"$@\"; printf '\\036'; }} >> \"$FAKE_LOG\"\n{answer}"
             );
-            let path = bin.join(name);
-            std::fs::write(&path, script)?;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+            program::program(bin.join(name), &script)?;
         }
-        let jq = which("jq").ok_or("jq is not on this machine: scripts/setup installs it")?;
-        std::os::unix::fs::symlink(jq, bin.join("jq"))?;
         Ok(Self(root))
     }
 
@@ -88,16 +120,15 @@ impl Place {
     }
 
     /// Runs `scripts/deploy` with `arguments`, the stand-ins first on its
-    /// `PATH`, and only the variables in `env` set besides `PATH`, `HOME`
-    /// and the log's.
+    /// `PATH` and the [`SYSTEM`] folders after them, and only the variables
+    /// in `env` set besides `PATH`, `HOME` and the log's.
     fn deploy(&self, arguments: &[&str], env: &[(&str, &str)]) -> Result<Ran, Box<dyn Error>> {
         let script = repo().join("scripts/deploy");
         let log = self.0.join("log");
         let _ = std::fs::remove_file(&log);
-        let path = format!(
-            "{}:/usr/bin:/bin:/usr/sbin:/sbin",
-            self.0.join("bin").display()
-        );
+        let path = std::env::join_paths(
+            std::iter::once(self.0.join("bin")).chain(SYSTEM.iter().map(PathBuf::from)),
+        )?;
         let output = Command::new("sh")
             .arg(script)
             .args(arguments)
@@ -170,12 +201,15 @@ fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn which(tool: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|path| {
-        std::env::split_paths(&path)
-            .map(|dir| dir.join(tool))
-            .find(|candidate| candidate.is_file())
-    })
+/// The program `tool`, as `sh` finds it by its name on this machine's
+/// `PATH`, which is how the script finds it: its path, as `sh` writes it.
+fn found(tool: &str) -> Option<String> {
+    let output = Command::new("sh")
+        .args(["-c", r#"command -v "$1""#, "sh", tool])
+        .output()
+        .ok()?;
+    let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && !path.is_empty()).then_some(path)
 }
 
 fn sha256_of(path: &Path) -> Result<String, Box<dyn Error>> {
@@ -463,7 +497,7 @@ fn deploy_dry_run_prints_what_it_would_run_and_runs_nothing() -> TestResult {
 /// one that holds neither is refused.
 #[test]
 fn deploy_is_told_the_place_by_the_directory_or_refuses_to_guess() -> TestResult {
-    let place = Place::new("deploy-which")?;
+    let place = Place::stand_ins("deploy-which")?;
     let both = place.dir("both", &[("fly.toml", ""), ("wrangler.jsonc", "{}")])?;
     let both = place.deploy(&[&both.to_string_lossy()], &fly_env(""))?;
     assert_eq!(both.code(), Some(1));
@@ -500,7 +534,8 @@ fn deploy_is_told_the_place_by_the_directory_or_refuses_to_guess() -> TestResult
 fn deploy_cloudflare_hands_the_weave_and_endpoint_and_asks_health() -> TestResult {
     let place = Place::new("deploy-cloudflare")?;
     let worker = place.worker(REQUESTS_ONLY)?;
-    let config = worker.join("wrangler.jsonc").to_string_lossy().into_owned();
+    // The script names the file as it is handed the directory, with `/`.
+    let config = format!("{}/wrangler.jsonc", worker.display());
     let weave = worker.join("w.stol.json");
     let want = sha256_of(&weave)?;
     let served = health(&want);

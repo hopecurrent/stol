@@ -5,13 +5,14 @@
 //! The spec has no requirement id for the token yet: these tests cite
 //! decision 0025, point 9.
 
+#[path = "support/program.rs"]
+mod program;
+
 use std::error::Error;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
-use nix::sys::signal::{Signal, kill};
-use nix::unistd::Pid;
 use serde_json::{Value, json};
 use stol_server::http::{MANIFEST_PATH, RECORDS_PATH};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -53,7 +54,7 @@ fn threading(name: &str, weave: &Scratch, token: Option<Value>) -> std::io::Resu
 /// The `stol` binary, started with `--host <threading>` and `STOL_TOKEN`
 /// set to `token`, or unset, with its output piped.
 fn stol(threading: &Scratch, token: Option<&str>) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_stol"));
+    let mut command = program::stoppable(env!("CARGO_BIN_EXE_stol"));
     command
         .arg("--host")
         .arg(&threading.0)
@@ -81,8 +82,7 @@ async fn listening(process: &mut Child) -> Result<String, Box<dyn Error + Send +
 
 /// Tell `process` to terminate, and what it said on stderr.
 async fn stopped(process: Child) -> Result<String, Box<dyn Error + Send + Sync>> {
-    let id = process.id().ok_or("the process has no ID")?;
-    kill(Pid::from_raw(i32::try_from(id)?), Signal::SIGTERM)?;
+    program::ask_to_stop(&process).await?;
     let output =
         tokio::time::timeout(Duration::from_secs(20), process.wait_with_output()).await??;
     assert!(output.status.success(), "{}", output.status);

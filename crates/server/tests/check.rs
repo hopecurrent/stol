@@ -163,7 +163,11 @@ fn check_0026_a_weave_that_cannot_be_read_exits_2_with_the_reason() -> TestResul
     assert_eq!(text(&output.stdout), "");
     let said = text(&output.stderr);
     assert!(said.starts_with("stol: no/such/weave.json: "), "{said}");
-    assert!(said.contains("No such file or directory"), "{said}");
+    // The reason is the system's own words for a file that is not there.
+    let reason = std::fs::read("no/such/weave.json")
+        .err()
+        .ok_or("no/such/weave.json is there")?;
+    assert!(said.contains(&reason.to_string()), "{said}");
     Ok(())
 }
 

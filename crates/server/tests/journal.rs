@@ -25,7 +25,9 @@ use stol_server::{http::RECORDS_PATH, journal::Journal, stol::HostConfig, thread
 type Failure = Box<dyn Error + Send + Sync>;
 type TestResult = Result<(), Failure>;
 
-/// A journal file in the system's temporary directory, removed when dropped.
+/// A journal file in the system's temporary directory, removed when
+/// dropped, with the lock file a stol keeping its records there makes
+/// beside it (decision 0057).
 struct JournalFile(PathBuf);
 
 impl JournalFile {
@@ -58,6 +60,9 @@ impl JournalFile {
 impl Drop for JournalFile {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
+        let mut lock = self.0.as_os_str().to_owned();
+        lock.push(".lock");
+        let _ = fs::remove_file(lock);
     }
 }
 
@@ -186,11 +191,16 @@ fn stol_host_journal_opens_without_a_line_a_kill_cut_short() -> TestResult {
     let whole = fs::read(file.path())?;
     file.add_bytes(br#"{"Saved":[{"id":"7","#)?;
 
-    let mut after = dev(file.path())?;
-    assert_eq!(after.store().held().len(), 1);
-    assert_eq!(stands(&after, "1"), Some(("leased".to_string(), T)));
+    let opened = dev(file.path())?;
+    assert_eq!(opened.store().held().len(), 1);
+    assert_eq!(stands(&opened, "1"), Some(("leased".to_string(), T)));
+    // Let go before the file is opened again: one journal has it at a
+    // time (`STOL-writer`). The file itself is not locked, and reads the
+    // same while a journal has it (decision 0057).
+    drop(opened);
     assert_eq!(fs::read(file.path())?, whole);
     // What is written next starts on a line of its own.
+    let mut after = dev(file.path())?;
     after.step(&[Arrival::handed(work_item("wi-3"))], &[], T + 1)?;
     drop(after);
     let last = dev(file.path())?;
@@ -343,6 +353,31 @@ fn stol_host_journal_saved_before_log_is_not_read() -> TestResult {
     let held = journal.held();
     let first = held.first().ok_or("nothing held")?;
     assert_eq!(first.log, [Entry::posted("queued", 5)]);
+    Ok(())
+}
+
+/// **`STOL-writer`**; decision 0057, point 5, as the third review of
+/// section 39 changed it. A journal takes its own lock when it opens: a
+/// second journal opened over the same file while the first is open is
+/// refused, of kind `ResourceBusy`, and opens once the first is dropped.
+/// A journal opened unlocked, as the store contract opens one again, takes
+/// no lock, and opens while the lock is held.
+#[test]
+fn stol_writer_a_second_journal_over_one_file_is_refused() -> TestResult {
+    let file = JournalFile::new("locked");
+
+    let first = Journal::<Value>::open(file.path())?;
+    let second = Journal::<Value>::open(file.path()).map(drop);
+    let unlocked = Journal::<Value>::open_unlocked(file.path()).map(drop);
+    drop(first);
+    let after = Journal::<Value>::open(file.path()).map(drop);
+
+    let Err(refused) = second else {
+        return Err("a second journal opened while the first held the lock".into());
+    };
+    assert_eq!(refused.kind(), io::ErrorKind::ResourceBusy, "{refused}");
+    unlocked?;
+    after?;
     Ok(())
 }
 

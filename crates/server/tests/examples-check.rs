@@ -232,14 +232,13 @@ fn check_0026_a_threading_added_later_is_found() -> TestResult {
 fn check_0026_the_examples_threadings_are_found() -> TestResult {
     let root = root();
     let found = threadings(&root.join("examples"))?;
-    let named: Vec<String> = found
+    let named: Vec<&Path> = found
         .iter()
         .filter_map(|path| path.strip_prefix(root.join("examples")).ok())
-        .map(|path| path.display().to_string())
         .collect();
     for threading in ["dev.json", "intake/host.json", "issues/threading.json"] {
         assert!(
-            named.iter().any(|name| name == threading),
+            named.iter().any(|name| *name == Path::new(threading)),
             "{threading} in {named:?}"
         );
     }

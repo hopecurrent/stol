@@ -1,10 +1,9 @@
-//! A command the host runs: within its limit, in a process group of its
-//! own, and what the host says of it.
+//! A command the host runs: within its limit, and what the host says of
+//! it. That everything it starts ends with it is in `tests/system.rs`,
+//! with the rest of what differs by system (decision 0054).
 
 use std::time::Duration;
 
-use nix::sys::signal::Signal;
-use nix::unistd::Pid;
 use stol_core::Exited;
 use stol_server::command::{DEFAULT_LIMIT, Leaf, Leaves, Ran, parse, run_line};
 
@@ -51,55 +50,6 @@ fn stol_command_leaves_are_found_by_name() {
     );
 }
 
-/// Whether the process `id` is still there. Signal 0 asks without
-/// sending anything.
-fn alive(id: &str) -> bool {
-    id.trim()
-        .parse()
-        .is_ok_and(|id| nix::sys::signal::kill(Pid::from_raw(id), None).is_ok())
-}
-
-/// Wait, for a bounded time, until `file` holds something, and read it.
-async fn written(file: &std::path::Path) -> String {
-    for _ in 0..2_000 {
-        match std::fs::read_to_string(file) {
-            Ok(text) if text.ends_with('\n') => return text,
-            _ => tokio::time::sleep(Duration::from_millis(5)).await,
-        }
-    }
-    String::new()
-}
-
-/// Wait, for a bounded time, until the process `id` is gone.
-async fn gone(id: &str) -> bool {
-    for _ in 0..2_000 {
-        if !alive(id) {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    false
-}
-
-/// A file in the temporary directory for this test, removed when
-/// dropped.
-struct Scratch(std::path::PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Self {
-        let file = format!("stol-leaf-{}-{name}", std::process::id());
-        let path = std::env::temp_dir().join(file);
-        let _ = std::fs::remove_file(&path);
-        Self(path)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
 /// **`STOL-exit`.** A command still running when its limit passes is
 /// killed, and has failed: what the host says of it is that it ran out of
 /// time, and what its limit was, and it says so in `timed_out` (finding
@@ -117,80 +67,6 @@ async fn stol_exit_command_past_its_limit_is_killed_and_has_failed() {
     let reason = killed.said();
     assert!(reason.contains("ran out of time"), "{reason}");
     assert!(reason.contains("200ms"), "{reason}");
-}
-
-/// **`STOL-exit`** / **`STOL-host`.** The limit kills the whole process
-/// group, not only the shell: a process the command started, and one that
-/// process started, are gone too. The command here ends at once and leaves
-/// a grandchild holding its stdout, so it is the grandchild the host is
-/// waiting for when the limit passes.
-#[tokio::test]
-async fn stol_exit_limit_kills_what_the_command_started() {
-    let ids = Scratch::new("ids");
-    // The shell starts a second shell in the background, which starts a
-    // sleep and waits for it. Each writes its process ID.
-    let command = format!(
-        "sh -c 'echo $$ >>{ids}; sleep 30 & echo $! >>{ids}; wait' & echo $$ >>{ids}",
-        ids = ids.0.display()
-    );
-
-    let running =
-        tokio::spawn(async move { ran(&command, Duration::from_millis(400)).await.said() });
-    let mut started = String::new();
-    for _ in 0..2_000 {
-        started = written(&ids.0).await;
-        if started.lines().count() == 3 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    let started: Vec<&str> = started.lines().collect();
-    assert_eq!(started.len(), 3, "{started:?}");
-    // The child and the grandchild are running before the limit passes.
-    assert!(started.iter().filter(|id| alive(id)).count() >= 2);
-
-    let reason = running.await.unwrap_or_default();
-
-    assert!(reason.contains("ran out of time"), "{reason}");
-    for id in started {
-        assert!(gone(id).await, "process {id} outlived the limit");
-    }
-}
-
-/// **`STOL-host`.** A command dropped before it is done, as it is when
-/// its host stops, is killed with everything it started.
-#[tokio::test]
-async fn stol_host_command_dropped_is_killed_with_what_it_started() {
-    let ids = Scratch::new("dropped");
-    let command = format!("sleep 30 & echo $! >>{ids}; wait", ids = ids.0.display());
-
-    let running = tokio::spawn(async move { ran(&command, DEFAULT_LIMIT).await });
-    let started = written(&ids.0).await;
-    assert!(alive(&started), "{started:?}");
-    running.abort();
-
-    assert!(gone(&started).await, "process {started} outlived its host");
-}
-
-/// **`STOL-exit`.** A command that ends within its limit is not killed,
-/// and neither is what it left running in the background.
-#[tokio::test]
-async fn stol_exit_command_done_in_time_leaves_its_background_alone() {
-    let ids = Scratch::new("background");
-    let command = format!(
-        "sleep 30 >/dev/null 2>&1 & echo $! >>{ids}; echo done",
-        ids = ids.0.display()
-    );
-
-    let done = ran(&command, Duration::from_secs(20)).await;
-
-    assert_eq!(done.exited(), Exited::Completed);
-    assert_eq!(done.stdout, b"done\n");
-    let started = written(&ids.0).await;
-    assert!(alive(&started), "{started:?}");
-    if let Ok(id) = started.trim().parse() {
-        let _ = nix::sys::signal::kill(Pid::from_raw(id), Signal::SIGKILL);
-    }
 }
 
 /// **`STOL-host`.** Of a long stderr, only the end is what the host says
