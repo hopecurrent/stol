@@ -267,3 +267,25 @@ fn stol_ask_ends_the_rows_for_a_2xx_in_order() {
     let ending = Ending::of(&the_ask(), None, &not_json, 0);
     assert_eq!(word_of(&ending), Some((Failed::Malformed, Some(200), None)));
 }
+
+/// **`STOL-ask-ends`.** The engine is told a completed ask as a command
+/// that exited 0 and printed the patch; a failed one as exit 1 printing
+/// `ended`, with `status` and `wait` when there are; `timeout` as past its
+/// limit (0058, points 7 to 9).
+#[test]
+fn stol_ask_ends_the_engine_is_told_as_for_a_command() {
+    let completed = Ending::completed(&the_ask(), "A lamp.", None).ran();
+    assert_eq!(completed.end, End::Status(0));
+    assert_eq!(completed.stdout, br#"{"draft":"A lamp."}"#);
+    assert!(!completed.timed_out);
+    let limited = failed(Failed::Limited, Some(429), Some(20), Map::new()).ran();
+    assert_eq!(limited.end, End::Status(1));
+    let printed: Value = serde_json::from_slice(&limited.stdout).unwrap_or_default();
+    assert_eq!(
+        printed,
+        json!({ "ended": "limited", "status": 429, "wait": 20 })
+    );
+    let timeout = failed(Failed::Timeout, None, None, Map::new()).ran();
+    assert_eq!(timeout.stdout, br#"{"ended":"timeout"}"#);
+    assert!(timeout.timed_out);
+}

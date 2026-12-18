@@ -9,11 +9,12 @@
 //! Vercel AI SDK's `openai-compatible` provider, R7 OpenRouter's
 //! documentation. No IO: the answer, and the time it came, are handed in.
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use stol_engine::Ask;
 
 use super::reply::{self, Read};
 use super::{Answer, Ending, Failed, Service, status, wait};
+use crate::host::{End, Ran};
 
 /// The most of a body an ask reads: 1 MiB (decision 0058, kept by 0059's
 /// table). A place reads one byte past it, so a body longer than this says
@@ -76,6 +77,49 @@ impl Ending {
                 reply.log,
             ),
             Read::Failed(word) => failed(word, Some(status), wait, reply.log),
+        }
+    }
+
+    /// **`STOL-ask-stand-in`.** `ask` completed with the reply's `text`, and
+    /// its `usage` when there is one, as a case names them: nothing is kept
+    /// for the log (decision 0058, point 24).
+    #[must_use]
+    pub fn completed(ask: &Ask, text: &str, usage: Option<Value>) -> Self {
+        Self::Completed {
+            patch: patch(ask, text.to_string(), usage),
+            log: Map::new(),
+        }
+    }
+
+    /// **`STOL-ask-ends`.** The ending as the engine is told it, as a
+    /// command's: completed exits 0 and prints the patch, laid over the
+    /// record; failed exits 1 and prints `ended`, with `status` and `wait`
+    /// when there are, which the ways out read for one try as
+    /// `{ "query": "ended" }`; `timeout` ran past its limit, so the move
+    /// says `TimedOut` (decision 0058, points 7 to 9; 0059, point 13).
+    #[must_use]
+    pub fn ran(&self) -> Ran {
+        let (status, printed, timed_out) = match self {
+            Self::Completed { patch, .. } => (0, patch.clone(), false),
+            Self::Failed {
+                failed,
+                status,
+                wait,
+                ..
+            } => {
+                let mut printed = json!({ "ended": failed.word() });
+                if let Some(said) = printed.as_object_mut() {
+                    said.extend(status.map(|status| ("status".to_string(), json!(status))));
+                    said.extend(wait.map(|wait| ("wait".to_string(), json!(wait))));
+                }
+                (1, printed, *failed == Failed::Timeout)
+            }
+        };
+        Ran {
+            end: End::Status(status),
+            stdout: printed.to_string().into_bytes(),
+            stderr: Vec::new(),
+            timed_out,
         }
     }
 }

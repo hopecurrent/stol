@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use stol_engine::Rests;
+use stol_host::ask::Failed;
 
 /// One case, as its file writes it. A key it does not know is refused.
 #[derive(Debug, Deserialize)]
@@ -19,30 +20,134 @@ pub(super) struct Case {
     pub why: String,
     /// The records posted, in order. Each has an `id`.
     pub post: Vec<Value>,
-    /// How each command ends: `answers.<command>.<record's id>` is a list,
-    /// one answer for each call of that command for that record.
+    /// How each command and each ask ends: `answers.<command>.<record's
+    /// id>` is a list, one answer for each call of that command for that
+    /// record; `answers.<model>.<record's id>`, for each ask of that model,
+    /// by the name the weave asks (`STOL-ask-stand-in`).
     #[serde(default)]
     pub answers: BTreeMap<String, BTreeMap<String, Vec<Answer>>>,
     /// For each record's `id`, where it must go.
     pub expect: BTreeMap<String, Expect>,
 }
 
-/// How one call of a command ends. Every key may be left out.
+/// How one call of a command ends, every key left out or one of the
+/// first four; or how one ask ends, with `reply`, `ended` or `recorded`
+/// (decision 0058, point 24; decision 0059, point 18).
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Answer {
     /// Fields laid over the record, which is then what the command prints.
-    #[serde(default)]
-    pub set: Map<String, Value>,
+    pub set: Option<Map<String, Value>>,
     /// Records posted to the same stol before the command ends.
-    #[serde(default)]
-    pub post: Vec<Value>,
+    pub post: Option<Vec<Value>>,
     /// What the command writes on its standard error.
-    #[serde(default)]
-    pub stderr: String,
-    /// The status the command exits with.
-    #[serde(default)]
-    pub exit: i32,
+    pub stderr: Option<String>,
+    /// The status the command exits with; 0 when left out.
+    pub exit: Option<i32>,
+    /// The reply's text: the ask completed.
+    pub reply: Option<String>,
+    /// The reply's `usage`, beside `reply`.
+    pub usage: Option<Value>,
+    /// How the ask failed: one of the nine words.
+    pub ended: Option<String>,
+    /// The answer's status, beside `ended`.
+    pub status: Option<u16>,
+    /// How many seconds the service said to wait, beside `ended`.
+    pub wait: Option<u64>,
+    /// A recorded reply, by its path from the case's folder, read through
+    /// the host's own reading.
+    pub recorded: Option<String>,
+}
+
+impl Answer {
+    /// The keys of a command's answer it writes, in the order a case writes
+    /// them.
+    pub fn command_keys(&self) -> Vec<&'static str> {
+        let written = [
+            ("set", self.set.is_some()),
+            ("post", self.post.is_some()),
+            ("stderr", self.stderr.is_some()),
+            ("exit", self.exit.is_some()),
+        ];
+        keys(&written)
+    }
+
+    /// The keys of an ask's answer it writes, in the order a case writes
+    /// them.
+    pub fn ask_keys(&self) -> Vec<&'static str> {
+        let written = [
+            ("reply", self.reply.is_some()),
+            ("usage", self.usage.is_some()),
+            ("ended", self.ended.is_some()),
+            ("status", self.status.is_some()),
+            ("wait", self.wait.is_some()),
+            ("recorded", self.recorded.is_some()),
+        ];
+        keys(&written)
+    }
+
+    /// Why this answer is not one, as an answer for an ask: none when it
+    /// is one of `reply` with `usage`, `ended` with `status` and `wait`,
+    /// or `recorded` alone, with `ended` one of the nine words.
+    fn not_an_ask(&self) -> Option<String> {
+        let ask = self.ask_keys();
+        if ask.is_empty() {
+            return None;
+        }
+        let command = self.command_keys();
+        if !command.is_empty() {
+            return Some(format!(
+                "an answer writes {} of an ask's answer and {} of a command's: it says how one                  ends",
+                listed(&ask),
+                listed(&command)
+            ));
+        }
+        let heads = [&self.reply, &self.ended, &self.recorded];
+        if heads.iter().filter(|head| head.is_some()).count() != 1 {
+            return Some(format!(
+                "an answer for an ask writes one of `reply`, `ended` and `recorded`, and this                  one writes {}",
+                listed(&ask)
+            ));
+        }
+        let beside = |head: &str, with: &[&str]| {
+            let stray: Vec<&str> = ask
+                .iter()
+                .copied()
+                .filter(|key| *key != head && !with.contains(key))
+                .collect();
+            (!stray.is_empty())
+                .then(|| format!("{} is not written beside `{head}`", listed(&stray)))
+        };
+        if self.reply.is_some() {
+            return beside("reply", &["usage"]);
+        }
+        if let Some(word) = &self.ended {
+            if !Failed::ALL.iter().any(|failed| failed.word() == word) {
+                let words: Vec<&str> = Failed::ALL.iter().map(|failed| failed.word()).collect();
+                return Some(format!(
+                    "`ended` is `{word}`, not one of the nine words: {}",
+                    listed(&words)
+                ));
+            }
+            return beside("ended", &["status", "wait"]);
+        }
+        beside("recorded", &[])
+    }
+}
+
+/// The names among `written` that are written.
+fn keys(written: &[(&'static str, bool)]) -> Vec<&'static str> {
+    written
+        .iter()
+        .filter(|(_, written)| *written)
+        .map(|(name, _)| *name)
+        .collect()
+}
+
+/// `names` as a case writes them, each in backquotes: `` `a`, `b` ``.
+pub(super) fn listed(names: &[&str]) -> String {
+    let quoted: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
+    quoted.join(", ")
 }
 
 /// Where one record must go.
@@ -65,14 +170,18 @@ pub(super) struct Expect {
 
 impl Case {
     /// The case `text` writes; or why it is not one: it is not JSON, a
-    /// key is missing or not known, or a record posted has no `id`.
+    /// key is missing or not known, a record posted has no `id`, or an
+    /// answer is not one ([`Answer::not_an_ask`]).
     pub fn from_json(text: &str) -> Result<Self, String> {
         let case: Self = serde_json::from_str(text).map_err(|error| error.to_string())?;
-        let answered = case.answers.values().flat_map(BTreeMap::values).flatten();
+        let answered = || case.answers.values().flat_map(BTreeMap::values).flatten();
+        if let Some(why) = answered().find_map(Answer::not_an_ask) {
+            return Err(why);
+        }
         let posted = case
             .post
             .iter()
-            .chain(answered.flat_map(|answer| &answer.post));
+            .chain(answered().flat_map(|answer| answer.post.iter().flatten()));
         for record in posted {
             if id(record).is_none() {
                 return Err(format!("a record posted has no `id`: {record}"));

@@ -80,7 +80,9 @@ use serde::de::DeserializeOwned;
 use stol_core::StolManifest;
 use stol_engine::construct::{Stol, StolParts};
 use stol_engine::step::{Ending, no_such_state};
-use stol_engine::{Arrival, Ended, Engine, Held, Line, Outcome, Started, StepError, Stepped};
+use stol_engine::{
+    Arrival, Asked, Ended, Engine, Held, Line, Outcome, Started, StepError, Stepped,
+};
 
 use crate::Keep;
 use crate::event::{self, Event};
@@ -290,6 +292,9 @@ pub struct Host<R, S> {
     /// The state's commands to start that have not been asked for yet: one
     /// for each a step started.
     commands: Vec<Started>,
+    /// The asks to make that have not been asked for yet: one for each a
+    /// step made (`STOL-ask`).
+    asks: Vec<Asked>,
     /// The commands to stop that have not been asked for yet, each by its
     /// number: one for each record deleted while its command ran.
     stops: Vec<u64>,
@@ -359,6 +364,7 @@ where
             adapters: told.adapters,
             log_keep: told.log_keep,
             commands: Vec::new(),
+            asks: Vec::new(),
             stops: Vec::new(),
             log: Vec::new(),
             deliveries: Vec::new(),
@@ -800,6 +806,14 @@ where
         std::mem::take(&mut self.commands)
     }
 
+    /// **`STOL-ask`.** The asks to make now: one for each record that
+    /// entered a state that asks since this was last asked, as the engine
+    /// gives it. How one ended is said, with its number, as a command's is
+    /// ([`command_ended`](Self::command_ended)).
+    pub fn asks(&mut self) -> Vec<Asked> {
+        std::mem::take(&mut self.asks)
+    }
+
     /// **`STOL-delete`.** The commands to stop now, each by its number: one
     /// for each record deleted while its state's command ran, since this
     /// was last asked. A place that can end a running command ends it, and
@@ -871,6 +885,7 @@ where
             self.running.insert(started.number, running);
             self.commands.push(started);
         }
+        self.asks.extend(stepped.asked);
         for gone in &stepped.gone {
             self.log.push(event::gone_line(gone));
         }

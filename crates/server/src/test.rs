@@ -26,6 +26,7 @@ use stol_tools::check::Fault;
 use crate::check::print_said;
 use crate::threading::name_of;
 
+mod ask;
 mod case;
 mod run;
 
@@ -220,7 +221,7 @@ fn one(file: &Path, report: &mut Report) {
         records,
         failures,
         taken,
-    } = match run::run(read, &name_of(Path::new(&weave)), text, &case) {
+    } = match run::run(read, &name_of(Path::new(&weave)), text, &case, folder) {
         Ok(ran) => ran,
         // A weave `check` finds no fault in makes a stol: not reached.
         Err(error) => return unread(weave, error),
