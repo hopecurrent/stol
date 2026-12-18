@@ -1,10 +1,12 @@
 # 0056 — A weave sends to a sub weave, says what it reaches, and stol ships a standard library
 
-Date: 2026-12-17. Proposed, for the owner to mark up: nothing here is
-built, and no plan item is written, until the owner has read it. What is
-under "The owner's words" the owner said that day, in a design
-conversation. What is under "Chosen by the writer" the owner has not
-settled, and may change. Changes the glossary's entry for **weave**. Adds
+Date: 2026-12-17. Accepted by the owner on 2026-12-18, with two choices
+of the owner's that day (points 18 and 19 of "The owner's words").
+Nothing here is built, and no plan item is written yet. What is under
+"The owner's words" the owner said, in a design conversation on
+2026-12-17 and on accepting it. What is under "Chosen by the writer" is
+the writer's reading of those words, accepted with the decision.
+Changes the glossary's entry for **weave**. Adds
 to decisions 0029 (a weave's image), 0044 (a stol serves its records),
 0046 (a weave says; an adapter hears) and 0048 (how a record rests).
 
@@ -33,7 +35,8 @@ What a stol already has, read from the tree that day:
 
 ## The owner's words
 
-All on 2026-12-17.
+Points 1 to 17 on 2026-12-17; points 18 and 19 on 2026-12-18, when the
+owner accepted the decision.
 
 1. **stol comes with what a weave needs to run on more than one
    system.** "I want stol to come with build in adapters that have
@@ -120,10 +123,23 @@ All on 2026-12-17.
     into stol containers....? or do we just ship ones that are enough for
     any agent to do most things it needs".
 
+18. **A person's own software comes into a container by the first two
+    ways, now.** Of the three ways this decision had left open: "first
+    two now". The project ships a few general images, no more than the
+    design loop needs to begin with, and a threading names any image by
+    its digest. The third way, a weave that lists the programs it needs
+    and an image built from that list, is later. A person's own code is
+    not in an image at all: it is a folder the threading opens to the
+    container.
+
+19. **One stol runs one weave.** Of whether one stol may run more than
+    one weave: "stol doesn't need multiple weaves, why would it?" A sub
+    weave is another stol, reached by `send`.
+
 ## Chosen by the writer
 
-Each point is the writer's reading of the owner's words, and the owner
-may change it.
+Each point is the writer's reading of the owner's words, accepted by the
+owner with the decision.
 
 1. **The word is "sub weave".** A sub weave is a weave that another weave
    sends a record to and waits for. It is an ordinary weave: its own
@@ -314,9 +330,6 @@ does exactly what it does today.
 
 ## Not decided here
 
-- Whether one stol may run more than one weave, so that a weave and the
-  sub weaves it sends to share a process, a port and a store. Today each
-  weave is one stol.
 - Whether a stol starts the sub weaves its threading names, or only
   reaches ones already running.
 - How a sub weave's version is named and held to, as an image is held to
@@ -334,15 +347,9 @@ does exactly what it does today.
   it; whether the library gives stand-ins of its own is open.
 - The types `takes` and `gives` may write.
 
-- **How a person's own software comes into a container.** Three ways
-  are possible, and they are not exclusive: the project ships a few
-  general images, enough for most of what a model's tools do, and no more
-  than the design loop needs to begin with; a threading names any image by
-  its digest, which works today, and whoever names it answers for it; and
-  a weave lists the programs it needs by name, from which an image is
-  built over one of the project's. A person's own code is not in an image
-  at all: it is a folder the threading opens to the container. Which of
-  these, and in what order, is the owner's.
+- When a weave may list the programs it needs by name, from which an
+  image is built over one of the project's: the third way of point 18,
+  which the owner left for later.
 - The names of the built-in forms of a call for asking a model and for
   an HTTP request, and what each takes and gives.
 - How an image is signed and how a stol checks it.
