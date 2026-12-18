@@ -100,7 +100,8 @@ OpenRouter, Ollama, and llama.cpp, the services `ask` names (decision 0059).
 |---|---|---|
 | `model`, `messages`, `stream` | specification | R1 |
 | `max_completion_tokens`: caps the reply and the reasoning together | specification | R1 |
-| `max_tokens` | specification, deprecated in favour of `max_completion_tokens`; o-series models refuse it. OpenRouter documents it; Ollama takes both and prefers `max_completion_tokens` | R1, R7, R8 |
+| `max_tokens` | specification, deprecated in favour of `max_completion_tokens`; o-series models refuse it. OpenRouter documents it. Ollama 0.35.0 stops at it: `max_tokens: 120` gave 120 tokens and `finish_reason: "length"` | R1, R7; recorded `ollama/2026-12-18-cut.json` |
+| `max_completion_tokens` not obeyed: Ollama 0.35.0 answers past it, with `finish_reason: "stop"`; `max_completion_tokens: 8` gave 214 completion tokens. This note said before, from R8's source, that Ollama takes both and prefers `max_completion_tokens` | Ollama departs from the specification | recorded `ollama/2026-12-18-max-completion-tokens-ignored.json`, Ollama 0.35.0, 2026-12-18 |
 | `reasoning_effort`: `none` to `max`, "support varies by model" | specification. Ollama maps it to its thinking | R1, R8 |
 | `n`: newer models refuse it, even `n: 1` | specification | R1 |
 | `provider`: `order`, `only`, `ignore`, `allow_fallbacks`, `require_parameters`, `data_collection`, `zdr`, `quantizations`, `sort`, `max_price`, `preferred_min_throughput`, `preferred_max_latency` | extension of OpenRouter | R7 routing |
@@ -127,6 +128,7 @@ OpenRouter, Ollama, and llama.cpp, the services `ask` names (decision 0059).
 | `model`: the model that answered, which may differ from the one asked | specification; differs under OpenRouter's fallbacks | R1, R7 fallbacks |
 | `id`; the header `x-request-id` | specification; OpenRouter looks a reply up by its `id` | R1, R2, R7 |
 | `usage`: `prompt_tokens`, `completion_tokens`, `total_tokens`, `cached_tokens`, `reasoning_tokens` | specification | R1 |
+| `logprobs` left out of each choice, which `CreateChatCompletionResponse` requires (`choices[].logprobs`, an object or null) | Ollama departs from the specification; stol reads a reply loosely and does not need it | recorded `ollama/2026-12-18-*.json`, every 2xx, Ollama 0.35.0, 2026-12-18 (`ollama-no-logprobs`) |
 | `usage.cost`, `cost_details`, `is_byok` | extension of OpenRouter | R7 usage |
 | `message.reasoning`, the text of the model's reasoning | extension of OpenRouter and of Ollama | R7 reasoning, R8 `openai.go` |
 | `message.reasoning_details` | extension of OpenRouter | R7 reasoning |
@@ -171,7 +173,23 @@ may still point at one, as at any service, and gets the specification alone.
 - R8's cut of a long prompt: `chatPrompt` in `server/prompt.go` at `f15458b` drops the oldest
   messages but the system ones until the prompt fits, and logs it at debug level only.
 
+## Corrected by the recorded replies, 2026-12-18
+
+The first recorded replies (plan item 40.4, `crates/host/tests/recorded/ollama/`, from Ollama
+0.35.0, recorded 2026-12-18) showed two things this note had wrong or left out. Each is now a row
+of the tables above.
+
+- Ollama leaves `logprobs` out of every choice, which the pinned response schema requires. The
+  recorded-replies test names it `ollama-no-logprobs`.
+- Ollama does not obey `max_completion_tokens`, and does stop at `max_tokens`. The note had said,
+  from R8's source, that it takes both and prefers `max_completion_tokens`. The test names it
+  `ollama-ignores-max-completion-tokens`. Decision 0059, point 12, is corrected to match.
+
 ## Unverified
+
+- Whether Ollama's source at R8's pin, `f15458b`, is newer than the release 0.35.0 that was
+  recorded, and so whether a later release obeys `max_completion_tokens`. A recording from that
+  release settles it.
 
 - What Ollama does when the last message alone is longer than the context.
 - What llama.cpp says when a chat is longer than its context; vLLM's parameters and its answer
