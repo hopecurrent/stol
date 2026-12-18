@@ -229,7 +229,7 @@ fn stol_entry_a_weave_that_says_what_it_consumes_is_not_read() {
         .unwrap_or_default();
     assert!(
         error.starts_with(
-            "unknown field `consumes`, expected one of `weavecode`, `why`, `start`, `says`, `event`, `state`, `$schema`"
+            "unknown field `consumes`, expected one of `weavecode`, `why`, `reaches`, `start`, `says`, `event`, `state`, `$schema`"
         ),
         "{error}"
     );
@@ -253,7 +253,7 @@ fn stol_no_produce_a_weave_that_says_what_it_produces_is_not_read() {
         .unwrap_or_default();
     assert!(
         error.starts_with(
-            "unknown field `produces`, expected one of `weavecode`, `why`, `start`, `says`, `event`, `state`, `$schema`"
+            "unknown field `produces`, expected one of `weavecode`, `why`, `reaches`, `start`, `says`, `event`, `state`, `$schema`"
         ),
         "{error}"
     );
@@ -1557,11 +1557,11 @@ fn stol_rests_a_weave_with_rests_steps_as_the_same_weave_without() -> TestResult
     Ok(())
 }
 
-/// The weave of decision 0058, as the decision writes it, but `reaches`,
-/// which item 40.11 reads.
+/// The weave of decision 0058, as the decision writes it.
 const DRAFTS: &str = r#"{
   "weavecode": 0.1,
   "why": "An idea is drafted by a model, and asked again when the service says to wait.",
+  "reaches": { "models": ["writer"] },
   "start": "drafting",
   "state": {
     "drafting": {
@@ -1764,7 +1764,7 @@ fn stol_ask_each_fault_of_an_ask_is_refused_where_it_is_written() -> TestResult 
 #[test]
 fn stol_ask_rests_beside_an_ask_is_rests_beside_call() -> TestResult {
     let weave = Weave::from_json(
-        r#"{ "weavecode": 0.1, "start": "drafting", "state": { "drafting": { "rests": "finished", "ask": { "model": "writer", "prompt": "idea", "into": "draft" }, "move": [{ "completed": "drafted" }] }, "drafted": {} } }"#,
+        r#"{ "weavecode": 0.1, "reaches": { "models": ["writer"] }, "start": "drafting", "state": { "drafting": { "rests": "finished", "ask": { "model": "writer", "prompt": "idea", "into": "draft" }, "move": [{ "completed": "drafted" }] }, "drafted": {} } }"#,
     )?;
     let errors = parts(weave).err().unwrap_or_default();
     assert_eq!(
@@ -1774,5 +1774,92 @@ fn stol_ask_rests_beside_an_ask_is_rests_beside_call() -> TestResult {
             rests: Rests::Finished,
         }]
     );
+    Ok(())
+}
+
+/// **`STOL-reaches`.** The weave of decision 0058 reads `reaches` at its
+/// top, and the models it lists; a weave that writes none reaches none.
+#[test]
+fn stol_reaches_the_weave_of_decision_0058_reaches_its_model() -> TestResult {
+    let weave = Weave::from_json(DRAFTS)?;
+    assert_eq!(weave.reached(), Some(&["writer".to_string()][..]));
+    assert_eq!(Weave::from_json(r#"{ "weavecode": 0.1 }"#)?.reached(), None);
+    let written: Value = serde_json::from_str(&Weave::new().reaches(["writer"]).to_json())?;
+    assert_eq!(written["reaches"], json!({ "models": ["writer"] }));
+    Ok(())
+}
+
+/// **`STOL-reaches`.** `reaches` takes one key, `models`: any other is
+/// refused as it is read, placed at the key, in words that say what to
+/// write; and `reaches` is an object.
+#[test]
+fn stol_reaches_a_key_other_than_models_is_refused_at_the_key() -> TestResult {
+    let cases = [
+        (
+            r#""reaches": { "models": ["writer"], "addresses": [] }"#,
+            r#""addresses""#,
+            "`reaches` holds `addresses`, which it does not take: its one key is `models`, the names of the models the weave asks, as in \"models\": [\"writer\"]",
+        ),
+        (
+            r#""reaches": ["writer"]"#,
+            r#""reaches": "#,
+            "invalid type: sequence, expected what the weave reaches: one object, as in { \"models\": [\"writer\"] }",
+        ),
+        (
+            r#""reaches": { "models": "writer" }"#,
+            r#""writer""#,
+            "invalid type: string \"writer\", expected a sequence",
+        ),
+    ];
+    for (reaches, stops_after, says) in cases {
+        let document = format!(r#"{{ "weavecode": 0.1, {reaches} }}"#);
+        let Err(error) = Weave::from_json(&document) else {
+            return Err(format!("{document}: read").into());
+        };
+        let message = error.to_string();
+        assert!(message.contains(says), "{document}: {message:?}");
+        let at = document.find(stops_after).map(|at| at + stops_after.len());
+        assert_eq!(
+            (error.line(), Some(error.column())),
+            (1, at),
+            "{document}: {message:?}"
+        );
+    }
+    Ok(())
+}
+
+/// **`STOL-reaches`.** An ask of a model `reaches.models` does not list is
+/// `ask-not-reached`, a construction fault that names the state and the
+/// model, whether the weave writes no `reaches` or one that lists others
+/// (decision 0058, point 18).
+#[test]
+fn stol_reaches_an_ask_of_a_model_not_reached_is_ask_not_reached() -> TestResult {
+    let state = r#""start": "drafting", "state": { "drafting": { "ask": { "model": "writer", "prompt": "idea", "into": "draft" }, "move": [{ "completed": "drafted" }] }, "drafted": {} }"#;
+    for reaches in [
+        "",
+        r#""reaches": {}, "#,
+        r#""reaches": { "models": ["editor"] }, "#,
+    ] {
+        let weave = Weave::from_json(&format!(r#"{{ "weavecode": 0.1, {reaches}{state} }}"#))?;
+        let errors = parts(weave).err().unwrap_or_default();
+        assert_eq!(
+            errors,
+            [ConstructionError::AskNotReached {
+                state: "drafting".to_string(),
+                model: "writer".to_string(),
+            }],
+            "{reaches}"
+        );
+        assert_eq!(
+            errors.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            [
+                r#"state "drafting" asks the model "writer", which the weave does not reach: list it at the top, as in "reaches": { "models": ["writer"] }"#
+            ]
+        );
+    }
+    let reached = Weave::from_json(&format!(
+        r#"{{ "weavecode": 0.1, "reaches": {{ "models": ["editor", "writer"] }}, {state} }}"#
+    ))?;
+    assert!(parts(reached).is_ok());
     Ok(())
 }

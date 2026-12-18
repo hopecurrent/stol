@@ -62,7 +62,7 @@ fn check_0026_says_an_unknown_key_as_reading_does() {
     assert_eq!(
         said(weave),
         [
-            "1:40: unknown field `stat`, expected one of `weavecode`, `why`, `start`, `says`, `event`, `state`, `$schema`"
+            "1:40: unknown field `stat`, expected one of `weavecode`, `why`, `reaches`, `start`, `says`, `event`, `state`, `$schema`"
         ]
     );
 }
@@ -544,6 +544,7 @@ fn check_0048_stol_rests_places_rests_beside_a_call_at_its_key() {
 fn check_0058_stol_ask_places_rests_beside_an_ask_at_its_key() {
     let weave = r#"{
   "weavecode": 0.1,
+  "reaches": { "models": ["writer"] },
   "start": "drafting",
   "state": {
     "drafting": {
@@ -557,10 +558,37 @@ fn check_0058_stol_ask_places_rests_beside_an_ask_at_its_key() {
     let faults = check(weave);
     let codes: Vec<&str> = faults.iter().map(|fault| fault.code).collect();
     assert_eq!(codes, ["rests-beside-call"]);
-    assert_eq!(placed(weave), [(7, 7, "/state/drafting/rests".to_string())]);
+    assert_eq!(placed(weave), [(8, 7, "/state/drafting/rests".to_string())]);
     assert_eq!(
         faults[0].message,
         "state \"drafting\" says `rests` (`finished`) and has a call: a record in a state with a call is not at rest; write `rests` on the state the call's way out goes to"
+    );
+}
+
+/// **`STOL-reaches`** / decision 0058, point 18. An ask of a model
+/// `reaches.models` does not list is `ask-not-reached`, placed at the `ask`
+/// key of the state that asks.
+#[test]
+fn check_0058_stol_reaches_places_ask_not_reached_at_the_ask() {
+    let weave = r#"{
+  "weavecode": 0.1,
+  "reaches": { "models": ["editor"] },
+  "start": "drafting",
+  "state": {
+    "drafting": {
+      "ask": { "model": "writer", "prompt": "idea", "into": "draft" },
+      "move": [{ "completed": "drafted" }]
+    },
+    "drafted": { "rests": "finished" }
+  }
+}"#;
+    let faults = check(weave);
+    let codes: Vec<&str> = faults.iter().map(|fault| fault.code).collect();
+    assert_eq!(codes, ["ask-not-reached"]);
+    assert_eq!(placed(weave), [(7, 7, "/state/drafting/ask".to_string())]);
+    assert_eq!(
+        faults[0].message,
+        "state \"drafting\" asks the model \"writer\", which the weave does not reach: list it at the top, as in \"reaches\": { \"models\": [\"writer\"] }"
     );
 }
 

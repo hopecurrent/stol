@@ -379,6 +379,15 @@ fn stol_words_the_reader_reads_exactly_the_words() -> TestResult {
         "ask is not read"
     );
 
+    // `reaches`, at the top, lists the models a weave asks (decision 0058,
+    // `STOL-reaches`): read beside `ask`, and not yet a word `STOL-words`
+    // lists.
+    assert!(reads.remove("reaches"), "reaches is not listed");
+    assert!(
+        read(r#"{ "weavecode": 0.1, "reaches": { "models": ["m"] } }"#),
+        "reaches is not read"
+    );
+
     let words: BTreeSet<String> = words().into_iter().map(str::to_string).collect();
     assert_eq!(reads, words);
     Ok(())

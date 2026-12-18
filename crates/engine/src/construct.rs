@@ -688,6 +688,14 @@ pub enum ConstructionError {
         /// The kind of rest it says.
         rests: Rests,
     },
+    /// **`STOL-reaches`.** A state asks a model the weave's
+    /// `reaches.models` does not list (decision 0058, point 18).
+    AskNotReached {
+        /// The state that asks.
+        state: String,
+        /// The name of the model it asks.
+        model: String,
+    },
 }
 
 impl ConstructionError {
@@ -758,6 +766,10 @@ impl fmt::Display for ConstructionError {
                 f,
                 "state {state:?} says `rests` (`{}`) and has a call: a record in a state with a call is not at rest; write `rests` on the state the call's way out goes to",
                 rests.word()
+            ),
+            Self::AskNotReached { state, model } => write!(
+                f,
+                "state {state:?} asks the model {model:?}, which the weave does not reach: list it at the top, as in \"reaches\": {{ \"models\": [{model:?}] }}"
             ),
         }
     }

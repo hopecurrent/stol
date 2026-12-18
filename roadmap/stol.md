@@ -1388,9 +1388,10 @@ the line.
   and `wait`. A test reads every recorded reply and checks its `ends`
   (`crates/host/tests/ask_ending.rs`, `STOL-ask-ends`). In `crates/host/src/ask/ending.rs`.
   Blocked by 40.4, 40.7, 40.8 and 40.9. Size XS.
-- [ ] **40.11** — The engine reads `reaches` at a weave's top, with one key, `models`; any
+- [x] **40.11** — The engine reads `reaches` at a weave's top, with one key, `models`; any
   other key refused; an `ask` of a name it does not list is `ask-not-reached`, placed at the
-  ask. Blocked by 40.2. Size XS.
+  ask. Brief:
+  `design/work/40.11-the-engine-reads-reaches.md`. Blocked by 40.2. Size XS.
 - [ ] **40.12** — `body` checked (0059, point 11): each key a property of
   `CreateChatCompletionRequest` at the pin, or an extension the note lists for the model's
   `service`; the ten keys `body` may not write refused; any other key stops the start

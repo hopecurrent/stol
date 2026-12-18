@@ -110,6 +110,10 @@ pub(super) struct Document {
         deserialize_with = "a_why"
     )]
     why: Option<String>,
+    /// **`STOL-reaches`.** What the weave reaches, at the top: one key,
+    /// `models` (decision 0058, point 17). Read by [`Reaches`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reaches: Option<Reaches>,
     /// **`STOL-start`.** The start, at the top of the document.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     start: String,
@@ -143,6 +147,49 @@ pub(super) struct Document {
         deserialize_with = "schema_url"
     )]
     _schema: Option<IgnoredAny>,
+}
+
+/// **`STOL-reaches`.** `reaches` as it is read: an object whose one key is
+/// `models`, the names of the models the weave asks (decision 0058, point
+/// 17). Any other key is refused while it is read, so serde_json places the
+/// fault at the key, until a decision writes it.
+#[derive(Debug, Serialize)]
+struct Reaches {
+    models: Vec<String>,
+}
+
+impl<'de> Deserialize<'de> for Reaches {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct OneReaches;
+
+        impl<'de> Visitor<'de> for OneReaches {
+            type Value = Reaches;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(
+                    f,
+                    "what the weave reaches: one object, as in {{ \"models\": [\"writer\"] }}"
+                )
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Reaches, A::Error> {
+                let mut models: Option<Vec<String>> = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    if key != "models" {
+                        return Err(A::Error::custom(format!(
+                            "`reaches` holds `{key}`, which it does not take: its one key is `models`, the names of the models the weave asks, as in \"models\": [\"writer\"]"
+                        )));
+                    }
+                    once(&mut models, "models", &mut map)?;
+                }
+                Ok(Reaches {
+                    models: models.unwrap_or_default(),
+                })
+            }
+        }
+
+        deserializer.deserialize_map(OneReaches)
+    }
 }
 
 /// The names under `says`, each with its fields, when every name is one: not
@@ -976,6 +1023,7 @@ impl From<Weave> for Document {
         Self {
             weavecode: Some(WEAVECODE_VERSION),
             why: weave.why,
+            reaches: weave.reaches.map(|models| Reaches { models }),
             start: weave.start,
             says: weave.says,
             _event: None,
@@ -1001,6 +1049,7 @@ impl TryFrom<Document> for Weave {
         let mut weave = Self {
             start: document.start,
             why: document.why,
+            reaches: document.reaches.map(|reaches| reaches.models),
             says: document.says,
             ..Self::default()
         };
