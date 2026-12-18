@@ -14,6 +14,7 @@
 //! - [`journal`]: keep: the store that survives a restart.
 //! - [`command`]: run: a command found, run as a process or in a container,
 //!   and how it ended.
+//! - [`ask`]: ask: the request of an ask sent, once, and what came back.
 //! - [`events`]: deliver: each event the host says, handed to the
 //!   threading's adapters it names.
 //! - [`check`] and [`graph`]: the commands `stol check` and `stol graph`.
@@ -24,6 +25,7 @@
 //! `main.rs` reads the command line and calls one of these; `lsp.rs` and
 //! `dash.rs`, `stol lsp` and `stol dash`, are modules of the binary.
 
+pub mod ask;
 pub mod check;
 pub mod command;
 pub mod events;

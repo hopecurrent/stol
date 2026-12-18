@@ -1410,10 +1410,10 @@ the line.
   again ends an ask that was waiting as `unanswered`. In `crates/host/src/host.rs`. Brief:
   `design/work/40.14-the-host-hands-out-each-request.md`. Blocked by 40.3, 40.5, 40.6 and
   40.10. Size XS.
-- [ ] **40.15** — The laptop sends the request: one `POST`, no redirect followed, at most the
+- [x] **40.15** — The laptop sends the request: one `POST`, no redirect followed, at most the
   model's limit, the reply read to 1 MiB, the status, the headers and the body said back; with
   or without an `image`. In `crates/server/src/stol.rs` and a new `crates/server/src/ask.rs`.
-  Blocked by 40.14. Size XS.
+  Brief: `design/work/40.15-the-laptop-sends-the-request.md`. Blocked by 40.14. Size XS.
 - [ ] **40.16** — The contract every place passes gains cases for an ask, against an address
   the test serves, one for each word an answer can give; the Worker skips them until 40.21.
   Blocked by 40.15. Size XS.
