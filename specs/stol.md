@@ -385,11 +385,23 @@ crashed, could not be started, or was still running when its time limit
 passed has a non-zero exit like any other; the engine has no other idea of a
 broken command. An exit MUST count only for the stay that started the
 command: once the record has left that stay, the exit is shown to nothing.
+Why a command failed is one word its ways out may read (`STOL-ended`).
+
+**`STOL-ended`.** When a command failed, one word saying why, under `ended`,
+MUST be shown to the ways out of the record's state for the one try after it
+ended, as `STOL-query` has it, and be kept nowhere; a command that completed
+shows none. The first that fits decides: `restarted` when its host stopped
+while it ran (`STOL-restart`), `timeout` when it was still running at its
+limit, `unstarted` when it could not be started or was lost before its end,
+`malformed` when it exited 0 but a `take` or a `query` printed what stol
+cannot read, and `exited` for any other end (decision 0060).
 
 **`STOL-restart`.** A command that was running when its host stopped MUST NOT
 be run again when a host starts over the same store. That host MUST say the
-command ended, failed, so that its record takes the way out written for that
-ending, or is gone (`STOL-gone`).
+command ended, failed, with the word `restarted` (`STOL-ended`), so that its
+record takes the way out written for that ending, or is gone (`STOL-gone`).
+An ask that was waiting when its host stopped MUST end the same way, failed
+with `restarted` (decision 0060).
 
 **`STOL-stop-with-stdin`.** A stol started with `--stop-with-stdin` MUST
 stop when its standard input closes, as it stops at a request to terminate:
@@ -402,7 +414,8 @@ command only prints.
 
 **`STOL-query`.** What a `query` brings back MUST be shown to the ways out of
 the record's state for the one try after the command ended, and then be gone:
-nothing of it is kept.
+nothing of it is kept. A `query` that failed brings nothing back: its ways
+out read only `ended` (`STOL-ended`).
 
 **`STOL-gone`.** When a command ends the way for which its state has no way
 out written, the record MUST NOT be held any longer, and nothing goes out for
@@ -421,7 +434,8 @@ MUST be laid over the record, and the fields it does not name stand
 **`STOL-ask-ends`.** An ask MUST end completed or failed by the table of
 decision 0059, whose first row that fits decides. Failed is one of nine words,
 `refused`, `limited`, `spent`, `cut`, `empty`, `timeout`, `malformed`,
-`unanswered` and `unasked`. When it failed, that word, under `ended`, and the
+`unanswered` and `unasked`, or `restarted` when its host stopped while it
+waited (`STOL-restart`). When it failed, that word, under `ended`, and the
 answer's `status` and `wait`, when there are, MUST be shown to the ways out of
 the record's state for the one try after the ask ended, as `STOL-query` has
 it, and be kept nowhere. What stol keeps of the answer MUST go to the record's
