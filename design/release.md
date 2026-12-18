@@ -3,7 +3,7 @@
 Written 2026-12-11, for the session that cuts it. The owner asked for it:
 "get ready to cut a release. write a report on what needs to be done and
 the steps." Rewritten late the same day for the first release candidate,
-`v0.1.0-rc.1`, against `main` at `1de258b` and the pull requests then
+`v0.1.0-rc.1`, against `main` at `5bc3857` and the pull requests then
 (none open). Read `AGENTS.md` and `design/handoff.md` first.
 
 - The candidate's decision: `design/decisions/0040-the-first-release-candidate.md`.
@@ -15,6 +15,10 @@ the steps." Rewritten late the same day for the first release candidate,
 - From the release after `v0.1.0-rc.2` a release also carries a program
   for Windows, and the check runs on Windows: decision 0054, point 8, and
   "Windows" below, written 2026-12-17.
+- History was rewritten on 2026-12-18 to remove personal data: a commit
+  made before that date has another hash in an old clone than the one
+  cited here, and a build of an existing release still reports the hash
+  it was built from, the old one.
 
 ## What the owner has said
 
@@ -82,7 +86,7 @@ the first writing's questions:
   `pages.dev`, `ts.net` and `.internal`, and the usual shapes of a token
   or private key, found only test fixtures (`clickhouse.example`,
   `abc.clickhouse.cloud`, `a.internal`). Run again over the tree at
-  `1de258b` (not its history) for IPv4 addresses, those hostnames and
+  `5bc3857` (not its history) for IPv4 addresses, those hostnames and
   the shapes of a GitHub, OpenAI or AWS key or a private key: only
   placeholders (`*.example.workers.dev`, `an-app.fly.dev`,
   `my-issues.fly.dev`, `abc123.eu-west-1.aws.clickhouse.cloud`) and
@@ -264,9 +268,9 @@ there.
   `scripts/deploy` has made dry runs only (23.18), and checks only that
   the place serves the weave: section 29 is not built.
 - Each weave's `versions` may name the tag's commit. The design loop
-  weave pins `5d887e5` (`0da0923` on `main` since history was rewritten on
+  weave pins `5d887e5` (`4f8fcd8` on `main` since history was rewritten on
   2026-12-12), a commit before the documents pull request;
-  `weave-template`, `weave-code` and `weave-breakdown` pin `cd56549` (`c7c0c98` on `main` now),
+  `weave-template`, `weave-code` and `weave-breakdown` pin `cd56549` (`5ce06b9` on `main` now),
   before weavecode 0.1, and their weaves say `"weavecode": 1`, which the
   candidate refuses.
 - `hopecurrent/infra` reads stol's adapter files at the tag, not at
@@ -276,7 +280,7 @@ there.
 
 `spec/` is pinned at `e5c4b11`. These of its rules name a release or a
 repository that ships, read from `spec/WORKING.md` and `spec/README.md`
-on 2026-12-11 and held against `main` at `1de258b`. Whether each binds
+on 2026-12-11 and held against `main` at `5bc3857`. Whether each binds
 stol, which is installed on no device, is the owner's to say; none is
 made up here.
 
@@ -295,7 +299,7 @@ The last three matter only if something is built for a release; the
 candidate builds nothing. The first three are small and hold whatever is
 shipped; the candidate does not wait for them.
 
-## Where stol stands, read on 2026-12-11 at `1de258b`
+## Where stol stands, read on 2026-12-11 at `5bc3857`
 
 - **Never released.** No tag, no GitHub release, no published image or
   binary. `Cargo.toml` says `0.1.0` and `publish = false`.
@@ -364,5 +368,5 @@ added the owner's word; the session that built 28.8 wrote what section
 28 changed for a host, now in the candidate's notes. The session that
 wrote decision 0040 rewrote it for the candidate: the owner's later
 words, the order, what is settled and what is left, the two commands,
-and the counts read again at `1de258b`. What it held before is in the
+and the counts read again at `5bc3857`. What it held before is in the
 history of this file.
