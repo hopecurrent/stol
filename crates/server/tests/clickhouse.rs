@@ -8,8 +8,10 @@
 //! is posted as a writer and read back as a reader, what a weave named of
 //! a record (decision 0039) with it, and `stol dash` reads them as the
 //! reader and is refused as the writer. The test that needs
-//! Docker is skipped, and says so, when `docker` cannot be run; the
-//! pipeline's runner has it.
+//! Docker is skipped, and says so, when `docker` cannot be run, or runs no
+//! Linux container, which ClickHouse's image is: the pipeline's Linux
+//! runner has one; its Windows runner's `docker` runs Windows containers
+//! alone, and its macOS runner has none.
 
 #[path = "support/program.rs"]
 mod program;
@@ -126,19 +128,32 @@ impl Drop for ClickHouse {
     }
 }
 
-/// Whether `docker` can be run here. When it cannot, the test says on
-/// stderr that it is skipped.
+/// Whether `docker` can be run here and runs Linux containers, as
+/// ClickHouse's image is one: its engine says the system it runs
+/// containers of. When it cannot, the test says on stderr that it is
+/// skipped, and why.
 fn docker_is_here(test: &str) -> bool {
-    let here = Command::new("docker")
-        .args(["version"])
-        .stdout(Stdio::null())
+    let engine = Command::new("docker")
+        .args(["version", "--format", "{{.Server.Os}}"])
+        .stdin(Stdio::null())
         .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
-    if !here {
-        eprintln!("{test}: skipped, because docker cannot be run here");
+        .output();
+    let system = match engine {
+        Ok(said) if said.status.success() => {
+            String::from_utf8_lossy(&said.stdout).trim().to_string()
+        }
+        _ => {
+            eprintln!("{test}: skipped, because docker cannot be run here");
+            return false;
+        }
+    };
+    if system != "linux" {
+        eprintln!(
+            "{test}: skipped, because docker here runs {system:?} containers, not Linux ones, and {IMAGE} is a Linux image"
+        );
+        return false;
     }
-    here
+    true
 }
 
 /// Start a ClickHouse whose `default` has a random password, published on
