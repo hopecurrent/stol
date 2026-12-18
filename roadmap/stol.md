@@ -1286,8 +1286,14 @@ and then it runs on Windows. Plan dated 2026-12-17.
 
 ## 40. A state asks a model (sixteen items)
 
-Decision 0058, to be confirmed by the owner, after decision 0056. The owner, 2026-12-18, of the
-order of work: "the built-in call for asking a model first". Plan dated 2026-12-18.
+Decision 0058, confirmed by the owner on 2026-12-18, after decision 0056. The owner,
+2026-12-18, of the order of work: "the built-in call for asking a model first". Plan dated
+2026-12-18.
+
+No item that sends a request or reads an answer (40.6, 40.8 and what depends on them) is built
+until a note names the specification the call follows, the reference implementation it is checked
+against, and which behaviours are the specification's and which are one service's extensions
+(decision 0058, "A condition before it is built").
 
 The owner's rules for how this is cut, the same day: an item is about ten minutes and one
 commit; the code and its tests are in the same commit, and each commit builds and passes
@@ -1299,6 +1305,10 @@ engine's tests write a weave with, and the requirement ids. After it, four items
 file and run at once: 40.2, 40.3, 40.5 and 40.6. 40.4 and 40.12 follow 40.2; 40.7 waits for
 40.3, 40.5 and 40.6; 40.11 for 40.3 and 40.6. 40.9 and 40.10 both change `stol check`: one
 after the other.
+
+Sending and reading are kept apart so that the HTTP request of item 29.1 (decision 0036) reuses
+them: `ask::Request`, `ask::Answer` and 40.8's sending know nothing of a model, and only 40.6
+knows the chat-completions shape.
 
 - [ ] **40.1** — The contract. `specs/stol.md` says `STOL-ask`, `STOL-ask-ends`,
   `STOL-reaches` and `STOL-ask-stand-in`. The engine has `Ask` (the state, the model's name,

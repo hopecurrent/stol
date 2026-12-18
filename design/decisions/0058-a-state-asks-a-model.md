@@ -1,8 +1,8 @@
 # 0058 — A state asks a model: `ask`, the first built-in call
 
 Date: 2026-12-18. Decided by the writer, on the owner's word that the
-work is approved and that asking a model comes first; to be confirmed by
-the owner. Settles, for asking a model only, two points decision 0056
+work is approved and that asking a model comes first; confirmed by the
+owner on 2026-12-18. Settles, for asking a model only, two points decision 0056
 left open: the name of the built-in form of a call and what it takes and
 gives, and what stands in for a model in a case. Settles, for this call
 only, whether a Worker may make it. Adds to decisions 0036, 0044, 0045,
@@ -58,6 +58,15 @@ What a stol already has, read from the tree that day:
   declares what it can reach, human approves".
 - Of tests, 2026-12-17 (decision 0056, point 11): "clearly need a way to
   mock things out for basic q/a and testing right."
+- Of this decision, 2026-12-18: "number 0058 sounds fine. Yeah, just pass
+  it in the record".
+- Of prompts, 2026-12-18: "generally speaking, weave code is not something
+  that you would do prompt engineering with".
+- Of building it, 2026-12-18: "I don't want that done at all, for example,
+  without a very clear reference, a mature code base that is using good
+  engineering principles when translating the spec into concrete actions",
+  and "as soon as you pull in a spec, you pull it in and its entirety in
+  the implementation".
 
 ## The shape
 
@@ -319,6 +328,34 @@ The owner may change any of these.
     optional, and no weave written before this is read to mean something
     else (decision 0046, point 14).
 
+## What an ask adds to an HTTP request
+
+The owner asked, 2026-12-18: "What separates asking a model versus any
+HTTP?" On the wire, nothing: an ask is one `POST`. What `ask` adds is
+around it. The weave writes no request body and reads no reply's JSON,
+as the host knows the chat-completions shape (point 13); the reply's
+text and its usage land in the fields the ask names (point 7); a failure
+comes as one of six words a way out can read, so a weave waits on
+`limited` (points 9 and 10); the key stays in the threading (point 14);
+a weave lists a model by name under `reaches` (point 17); and a case
+stands in with a reply's text (point 24). The sending of a request and
+the reading of an answer are built so that the HTTP request of decision
+0056 (decision 0036, point 8; plan item 29.1) reuses them: what a place
+sends and what it says came back hold an address, headers, a body, a
+limit, a status and a body, and nothing of a model (plan items 40.1 and
+40.8), and only the host's making of the body and reading of the answer
+know the chat-completions shape (plan item 40.6). `ask` is that request
+with a known body and a known reading.
+
+## A condition before it is built
+
+No item of plan section 40 that sends a request or reads an answer (40.6,
+40.8 and the items that depend on them) is built until a note names the
+specification the call follows, the reference implementation it is
+checked against, and which behaviours are the specification's and which
+are one service's extensions. A specification pulled in is pulled in
+whole.
+
 ## Not decided here
 
 - A prompt written in the weave, with fields put into it: the language's
@@ -352,13 +389,6 @@ The owner may change any of these.
   starts on a Worker.
 - A stol whose weave has no `ask` does exactly what it does today.
 
-## What the owner has not confirmed
+## Confirmed
 
-- The name `ask`, and the object it holds.
-- That what is asked is read only from the record's fields, and that the
-  weave holds no text of a prompt until the language can build one.
-- How an ask failed, handed to the ways out as `{ "query": "ended" }`,
-  in six words, and kept nowhere.
-- `reaches` as an object, of which only `models` is written now.
-- That a Worker may ask a model.
-- A case that names the reply, under `answers`.
+The owner confirmed this decision, as it is written, on 2026-12-18.
