@@ -41,6 +41,9 @@ pub struct StolParts<R, P = ()> {
     pub timeouts: Vec<Timeout>,
     /// Each state's command, at most one for a state (`STOL-verb`).
     pub commands: Vec<Command>,
+    /// Each state's ask, beside the commands: a state that asks has no
+    /// command (`STOL-ask`).
+    pub asks: Vec<Ask>,
     /// What the stol's events carry of a record (decision 0039).
     pub carry: Carry,
 }
@@ -156,6 +159,73 @@ impl<'de> Deserialize<'de> for Line {
     }
 }
 
+/// **`STOL-ask`.** A state's ask: the state it is made in, the model it
+/// asks, what is asked, and the fields the reply is laid over the record
+/// under (decision 0058). It runs no program. The engine knows it only as a
+/// call that ends: what is sent and how an answer ends are the host's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ask {
+    /// The state whose ask this is. A record that enters it makes it.
+    pub state: String,
+    /// The model's name, which the threading binds; never an address or a
+    /// service's own name for a model (decision 0058, point 4).
+    pub model: String,
+    /// What is asked: the record's fields it is read from.
+    pub question: Question,
+    /// The field set to the reply's text when the ask completed.
+    pub into: String,
+    /// The field set to the reply's `usage`, as the service wrote it, when
+    /// it is written and the reply has one.
+    pub usage: Option<String>,
+}
+
+/// **`STOL-ask`.** What an ask asks, read from the record's fields: one of
+/// `prompt` and `messages`, never both and never neither, and `system` only
+/// beside `prompt` (decision 0058, points 5 and 6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Question {
+    /// `prompt`, the field holding the string sent as the user's message,
+    /// after the string in the field `system` names, sent as the system
+    /// message, when it is written.
+    Prompt {
+        /// The field holding the user's message.
+        prompt: String,
+        /// The field holding the system message, when one is sent.
+        system: Option<String>,
+    },
+    /// `messages`, the field holding the list of messages, each an object
+    /// with `role` and `content`, sent as it is.
+    Messages(String),
+}
+
+impl Question {
+    /// `prompt`: the field `field` holds the user's message, and no system
+    /// message is sent.
+    #[must_use]
+    pub fn prompt(field: impl Into<String>) -> Self {
+        Self::Prompt {
+            prompt: field.into(),
+            system: None,
+        }
+    }
+
+    /// `prompt` beside `system`: the field `system` holds the system
+    /// message, sent before the user's, which the field `prompt` holds.
+    #[must_use]
+    pub fn prompt_after(system: impl Into<String>, prompt: impl Into<String>) -> Self {
+        Self::Prompt {
+            prompt: prompt.into(),
+            system: Some(system.into()),
+        }
+    }
+
+    /// `messages`: the field `field` holds the list of messages.
+    #[must_use]
+    pub fn messages(field: impl Into<String>) -> Self {
+        Self::Messages(field.into())
+    }
+}
+
 /// A timeout: a way out of `state` that opens once a record has been in the
 /// state for `after` milliseconds (decision 0011).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,6 +248,7 @@ pub struct Stol<R, P = ()> {
     states: Vec<String>,
     timeouts: Vec<Timeout>,
     commands: Vec<Command>,
+    asks: Vec<Ask>,
     carry: Carry,
 }
 
@@ -207,10 +278,11 @@ impl<R, P> Stol<R, P> {
             states,
             timeouts,
             commands,
+            asks,
             carry,
         } = parts;
 
-        let mut errors = check_table_and_commands(&table, &commands, &timeouts);
+        let mut errors = check_table_and_commands(&table, &commands, &asks, &timeouts);
         check_manifest(&manifest, &mut errors);
         if !errors.is_empty() {
             return Err(errors);
@@ -223,6 +295,7 @@ impl<R, P> Stol<R, P> {
             states,
             timeouts,
             commands,
+            asks,
             carry,
         })
     }
@@ -271,6 +344,18 @@ impl<R, P> Stol<R, P> {
         self.commands.iter().find(|command| command.state == state)
     }
 
+    /// **`STOL-ask`.** Each state's ask, beside the commands.
+    #[must_use]
+    pub fn asks(&self) -> &[Ask] {
+        &self.asks
+    }
+
+    /// **`STOL-ask`.** The ask of `state`, when it has one.
+    #[must_use]
+    pub fn ask(&self, state: &str) -> Option<&Ask> {
+        self.asks.iter().find(|ask| ask.state == state)
+    }
+
     /// What the stol's events carry of a record, as its weave says
     /// (decision 0039).
     #[must_use]
@@ -291,16 +376,18 @@ impl<R, P> Stol<R, P> {
 
 /// **`STOL-construct`.** Every fault of the table and the commands, in the
 /// order [`Stol::new`] documents: the table's, then the commands', then each
-/// way out beside a command. Everything but the manifest, whose address is
+/// way out beside a command. An ask is a call: a way out after it is not
+/// one out of a state with none. Everything but the manifest, whose address is
 /// the caller's: [`Weave::parts`](crate::define::Weave::parts)
 /// runs this too, so a weave with faults of its own says these as well.
 pub(crate) fn check_table_and_commands<R, P>(
     table: &[Transition<R, P>],
     commands: &[Command],
+    asks: &[Ask],
     timeouts: &[Timeout],
 ) -> Vec<ConstructionError> {
     let mut errors = check_table(table);
-    check_commands(commands, table, &mut errors);
+    check_commands(commands, asks, table, &mut errors);
     check_beside_commands(commands, table, timeouts, &mut errors);
     errors
 }
@@ -354,10 +441,12 @@ fn winning_row<R, P>(table: &[Transition<R, P>], row: usize) -> Option<usize> {
 
 /// **`STOL-verb`.** Add the commands' faults to `errors`: each state given
 /// more than one command, once, in the order first named; then each way out
-/// after a command out of a state that has none, in row order; then each way
+/// after a command out of a state that has no call, neither a command nor an
+/// ask (`STOL-ask`), in row order; then each way
 /// out after a command that can never be taken, in row order.
 fn check_commands<R, P>(
     commands: &[Command],
+    asks: &[Ask],
     table: &[Transition<R, P>],
     errors: &mut Vec<ConstructionError>,
 ) {
@@ -381,8 +470,9 @@ fn check_commands<R, P>(
     );
 
     for (index, row) in table.iter().enumerate() {
-        let commanded = commands.iter().any(|command| command.state == row.from);
-        if row.exited.is_some() && !commanded {
+        let called = commands.iter().any(|command| command.state == row.from)
+            || asks.iter().any(|ask| ask.state == row.from);
+        if row.exited.is_some() && !called {
             errors.push(ConstructionError::NoCommand {
                 row: index,
                 state: row.from.clone(),

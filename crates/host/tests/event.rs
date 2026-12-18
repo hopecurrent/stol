@@ -215,6 +215,7 @@ fn decision_0034_point_6_a_step_makes_its_events_in_one_order() {
             line: line.clone(),
             record: Value::Null,
         }],
+        asked: Vec::new(),
         outcomes: Vec::new(),
         moved: vec![Moved {
             id: "b".to_string(),
@@ -253,6 +254,7 @@ fn decision_0034_point_6_a_step_makes_its_events_in_one_order() {
     assert_eq!(said[0].data.reason, Some(Reason::Failed));
     let none = Stepped {
         started: Vec::new(),
+        asked: Vec::new(),
         outcomes: Vec::new(),
         moved: Vec::new(),
         gone: Vec::new(),

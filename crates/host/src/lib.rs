@@ -13,6 +13,9 @@
 //!
 //! - [`host`]: the host: handed a request, a time to wake or how a command
 //!   ended, with the time, it calls `step` and says what to carry out.
+//! - [`ask`]: what a threading binds a model's name to, the request a
+//!   place sends for an ask, what it says came back, the nine words an ask
+//!   that failed ends with, and how an ask ended (decisions 0058 and 0059).
 //! - [`threading`]: the threading as it is read, the leaves, the token and
 //!   the adapters.
 //! - [`request`]: what a request asks, and the status of each request
@@ -27,6 +30,7 @@
 //!   a record let go is written as ([`gone_line`](event::gone_line)) and an
 //!   adapter's name ([`label`](event::label)).
 
+pub mod ask;
 pub mod event;
 pub mod host;
 pub mod keep;

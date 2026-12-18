@@ -405,6 +405,46 @@ nothing of it is kept.
 out written, the record MUST NOT be held any longer, and nothing goes out for
 it. Nothing is assumed in place of the way out not written.
 
+**`STOL-ask`.** A state MAY ask a model with `ask` in place of a command, and
+then has no command: a state has at most one call. An ask runs no program.
+The model is a name the threading binds, and the question MUST come from the
+record's fields: `prompt` names a field holding a string, sent as the user's
+message after the one `system` names, when it is written, or `messages` names
+a field holding the list of messages. When the ask completed, a patch setting
+`into` to the reply's text, and `usage`, when written, to the reply's `usage`,
+MUST be laid over the record, and the fields it does not name stand
+(decisions 0058 and 0059).
+
+**`STOL-ask-ends`.** An ask MUST end completed or failed by the table of
+decision 0059, whose first row that fits decides. Failed is one of nine words,
+`refused`, `limited`, `spent`, `cut`, `empty`, `timeout`, `malformed`,
+`unanswered` and `unasked`. When it failed, that word, under `ended`, and the
+answer's `status` and `wait`, when there are, MUST be shown to the ways out of
+the record's state for the one try after the ask ended, as `STOL-query` has
+it, and be kept nowhere. What stol keeps of the answer MUST go to the record's
+log, not the record.
+
+**`STOL-reaches`.** A weave with an ask MUST list each model it names, by
+name, under `reaches.models` at its top. An ask of a model not listed there is
+a construction fault, placed at the ask.
+
+**`STOL-ask-stand-in`.** A case of `stol test` MAY stand in for a model, by
+the name the weave asks, for each record: by naming the reply's text, with its
+`usage`; by naming how the ask failed, one of the nine words, with its `status`
+and `wait`; or by naming a recorded reply, read through the host's own
+reading.
+
+**`STOL-ask-body`.** A threading's `body` for a model MUST name only
+properties of `CreateChatCompletionRequest` in the pinned specification, or
+extensions `design/what-ask-follows.md` lists for the model's `service`. It
+MUST NOT write `model`, `messages`, `stream`, `stream_options`, `n`, `tools`,
+`tool_choice`, `functions`, `function_call` or `parallel_tool_calls`. Any other
+name stops the start.
+
+**`STOL-ask-recorded`.** Each recorded reply MUST pass the pinned response
+schemas, or name in `extends` the extensions that account for what does not,
+each a row of the note's table; and MUST hold no secret and nothing personal.
+
 ### 2.9 Weave
 
 **`STOL-weave-no-orchestrator`.** stols MUST discover each other through

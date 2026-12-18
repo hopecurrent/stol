@@ -17,7 +17,7 @@ use stol_core::{Exited, Expr};
 use std::collections::BTreeMap;
 
 use super::{Condition, Rests, WEAVECODE_VERSION, WayOut, Weave};
-use crate::construct::{Command, Line, Verb};
+use crate::construct::{Ask, Command, Line, Question, Verb};
 
 /// The units a length of time is written in, longest first, each with its
 /// length in milliseconds.
@@ -342,6 +342,9 @@ struct Body {
     /// 0048, point 5).
     rests: Option<Rests>,
     command: Option<(Verb, Line)>,
+    /// **`STOL-ask`.** The state's ask, written where a command is. It is
+    /// written and not yet read: a document that holds one is refused.
+    ask: Option<Ask>,
     ways: Vec<WayOut>,
 }
 
@@ -379,6 +382,9 @@ impl Serialize for Body {
         if let Some((verb, line)) = &self.command {
             map.serialize_entry(word(*verb), line)?;
         }
+        if let Some(ask) = &self.ask {
+            map.serialize_entry("ask", &Asked(ask))?;
+        }
         if !self.ways.is_empty() {
             let ways: Vec<Way> = self
                 .ways
@@ -387,6 +393,33 @@ impl Serialize for Body {
                 .map(|(index, way)| Way::of(way, index == 0))
                 .collect();
             map.serialize_entry("move", &ways)?;
+        }
+        map.end()
+    }
+}
+
+/// **`STOL-ask`.** An ask as a state writes it, one object: `model`, then
+/// `system` and `prompt`, or `messages`, then `into`, then `usage` when
+/// written, as decision 0058 writes it.
+struct Asked<'a>(&'a Ask);
+
+impl Serialize for Asked<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let ask = self.0;
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("model", &ask.model)?;
+        match &ask.question {
+            Question::Prompt { prompt, system } => {
+                if let Some(system) = system {
+                    map.serialize_entry("system", system)?;
+                }
+                map.serialize_entry("prompt", prompt)?;
+            }
+            Question::Messages(messages) => map.serialize_entry("messages", messages)?,
+        }
+        map.serialize_entry("into", &ask.into)?;
+        if let Some(usage) = &ask.usage {
+            map.serialize_entry("usage", usage)?;
         }
         map.end()
     }
@@ -474,6 +507,7 @@ impl<'de> DeserializeSeed<'de> for BodySeed<'_> {
                     why: why.map(|why| why.0),
                     rests,
                     command,
+                    ask: None,
                     ways: ways.unwrap_or_default(),
                 })
             }
@@ -801,6 +835,13 @@ impl From<Weave> for Document {
             // first one given a state is written.
             if let Some((_, body)) = states.iter_mut().find(|(name, _)| *name == command.state) {
                 body.command.get_or_insert((command.verb, command.line));
+            }
+        }
+        for ask in weave.asks {
+            // An ask is written only into a state the document opens; the
+            // first one given a state is written.
+            if let Some((_, body)) = states.iter_mut().find(|(name, _)| *name == ask.state) {
+                body.ask.get_or_insert(ask);
             }
         }
 
