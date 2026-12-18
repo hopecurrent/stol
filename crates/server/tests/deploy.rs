@@ -644,41 +644,81 @@ fn stol_worker_requests_deploy_refuses_a_weave_with_commands_for_cloudflare() ->
 impl Place {
     /// Make the place's `jq` one that ends each line it writes with a
     /// carriage return, as a jq built for Windows does: the machine's own,
-    /// its answer turned so by `awk`, its exit status kept.
+    /// each line of its answer written again by `sh`'s own `printf`, ended
+    /// `\r\n`, and its exit status kept.
     fn jq_ending_lines_as_on_windows(&self) -> Result<(), Box<dyn Error>> {
         let jq = found("jq").ok_or("jq is not on this machine's PATH")?;
         program::program(
             self.0.join("bin/jq"),
             &format!(
-                "said=$({} \"$@\") || exit\n\
-                 [ -z \"$said\" ] || printf '%s\n' \"$said\" | awk '{{ printf \"%s\r\n\", $0 }}'",
-                program::word(jq)
+                r#"said=$({jq} "$@") || exit
+[ -z "$said" ] || printf '%s\n' "$said" | while IFS= read -r line; do printf '%s\r\n' "$line"; done"#,
+                jq = program::word(jq)
             ),
         )?;
         Ok(())
     }
 }
 
+/// `env` with the variable `held` set to `secrets` in place of its own.
+fn with_secrets<'a>(
+    mut env: Vec<(&'a str, &'a str)>,
+    held: &'a str,
+    secrets: &'a str,
+) -> Vec<(&'a str, &'a str)> {
+    env.retain(|(name, _)| *name != held);
+    env.push((held, secrets));
+    env
+}
+
 /// Plan item 23.18; decision 0029, point 3. A `jq` that ends each line it
 /// writes with a carriage return, as a jq built for Windows does, is read
 /// as any other: the weave a threading names, the variables it reads, the
 /// secrets a place holds and the SHA-256 its health serves are each found,
-/// and the deploys to Fly.io and to Cloudflare end 0.
+/// and the deploys to Fly.io and to Cloudflare end 0. The threading reads
+/// two variables and each place holds two secrets, so no name is only an
+/// answer's last line, whose line ending Git's `sh` drops on Windows.
 #[test]
 fn deploy_reads_a_jq_that_ends_its_lines_as_on_windows() -> TestResult {
     let place = Place::new("deploy-jq-windows")?;
     place.jq_ending_lines_as_on_windows()?;
-    let want = sha256_of(&repo().join(ISSUES).join("issues.stol.json"))?;
-    let fly = place.deploy(&[ISSUES, "fly"], &fly_env(&health(&want)))?;
+    let app = place.dir(
+        "app",
+        &[
+            ("fly.toml", "[http_service]
+  internal_port = 8080
+"),
+            ("w.stol.json", REQUESTS_ONLY),
+            (
+                "threading.fly.json",
+                r#"{ "weave": "w.stol.json", "token": { "env": "STOL_TOKEN" }, "variables": ["ANOTHER"] }"#,
+            ),
+        ],
+    )?;
+    let want = sha256_of(&app.join("w.stol.json"))?;
+    let served = health(&want);
+    let fly = place.deploy(
+        &[&app.to_string_lossy(), "fly"],
+        &with_secrets(
+            fly_env(&served),
+            "FAKE_FLY_SECRETS",
+            r#"[{"Name":"STOL_TOKEN","Digest":"d"},{"Name":"ANOTHER","Digest":"e"}]"#,
+        ),
+    )?;
     assert_eq!(fly.code(), Some(0), "{}", fly.stderr());
     assert!(fly.stdout().contains(&format!("serves the weave {want}")));
     assert_eq!(fly.of("fly").len(), 2, "{:?}", fly.calls);
 
     let worker = place.worker(REQUESTS_ONLY)?;
     let want = sha256_of(&worker.join("w.stol.json"))?;
+    let served = health(&want);
     let cloudflare = place.deploy(
         &[&worker.to_string_lossy(), "cloudflare"],
-        &cloudflare_env(&health(&want)),
+        &with_secrets(
+            cloudflare_env(&served),
+            "FAKE_WRANGLER_SECRETS",
+            r#"[{"name":"STOL_TOKEN","type":"secret_text"},{"name":"ANOTHER","type":"secret_text"}]"#,
+        ),
     )?;
     assert_eq!(cloudflare.code(), Some(0), "{}", cloudflare.stderr());
     assert!(
