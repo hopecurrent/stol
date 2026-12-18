@@ -534,7 +534,12 @@ fn stol_reaches_check_says_a_model_not_bound_as_the_start_refuses_it() -> TestRe
     let said = "the weave reaches the model \"writer\", and the threading binds none by that name: \
                 bind it under \"models\", with its \"url\" and \"model\"";
     assert_eq!(checked.status.code(), Some(1));
-    assert_eq!(text(&checked.stdout), format!("weave.json:3:27: {said}\n"));
+    let printed = text(&checked.stdout);
+    assert!(
+        printed.starts_with(&format!("weave.json:3:27: {said}\n")),
+        "{printed}"
+    );
+    assert_eq!(printed.matches("binds none").count(), 1, "{printed}");
     let said_json: serde_json::Value = support::slashed_json(&json.stdout)?;
     assert_eq!(
         said_json["faults"],
@@ -559,5 +564,113 @@ fn stol_reaches_check_says_a_model_not_bound_as_the_start_refuses_it() -> TestRe
     )?;
     let bound = folder.stol(&["check", "--host", "threading.json"])?;
     assert_eq!(bound.status.code(), Some(0), "{}", text(&bound.stdout));
+    Ok(())
+}
+
+/// A threading for [`REACHING`]: `writer` with its address and key in
+/// variables and no token cap; `reader` on Ollama, its address with a query,
+/// capped only by `max_completion_tokens`; `spare`, reached by nothing and
+/// with no cap.
+const BINDING: &str = r#"{
+  "weave": "weave.json",
+  "models": {
+    "writer": { "url": { "env": "WRITER_URL" }, "model": "w", "key": { "env": "WRITER_KEY" }, "service": "openrouter" },
+    "reader": { "url": "http://127.0.0.1:9/v1/chat/completions?k=1", "model": "r", "service": "ollama", "body": { "max_completion_tokens": 50 } },
+    "spare": { "url": "http://127.0.0.1:9/v1/chat/completions", "model": "s" }
+  }
+}
+"#;
+
+/// **`STOL-reaches`** (decision 0058, point 20). `stol check` prints what a
+/// weave reaches, a line each; `--json` lists each model under `reaches`.
+#[test]
+fn stol_reaches_check_prints_what_a_weave_reaches() -> TestResult {
+    let folder = Folder::new("reaches-alone")?;
+    folder.write("weave.json", REACHING)?;
+
+    let lines = folder.stol(&["check", "weave.json"])?;
+    let json = folder.stol(&["check", "--json", "weave.json"])?;
+
+    assert_eq!(lines.status.code(), Some(0));
+    assert_eq!(
+        text(&lines.stdout),
+        "weave.json: reaches \"writer\"\nweave.json: reaches \"reader\"\n"
+    );
+    let said: serde_json::Value = support::slashed_json(&json.stdout)?;
+    assert_eq!(
+        said["reaches"],
+        serde_json::json!([{ "model": "writer" }, { "model": "reader" }])
+    );
+    Ok(())
+}
+
+/// **`STOL-reaches`** (decision 0058, point 20; decision 0059, point 12, as
+/// corrected). With `--host`, each model the weave reaches is printed with
+/// its address up to its query, or `$NAME` for one a variable holds, its
+/// key's variable by name and its `service`; one not bound says so. A
+/// model reached with no token cap is a warning in the threading, and so is
+/// an Ollama model capped only by `max_completion_tokens`; a model not
+/// reached is not warned of. Warnings stop nothing. `--json` says the same
+/// as data.
+#[test]
+fn stol_reaches_check_host_prints_where_each_model_is_and_warns_of_its_cap() -> TestResult {
+    let folder = Folder::new("reaches-host")?;
+    folder.write("weave.json", REACHING)?;
+    folder.write("threading.json", BINDING)?;
+
+    let lines = folder.stol(&["check", "--host", "threading.json"])?;
+    let json = folder.stol(&["check", "--json", "--host", "threading.json"])?;
+
+    assert_eq!(lines.status.code(), Some(0), "{}", text(&lines.stdout));
+    let no_cap = "the model \"writer\" has no token cap: its \"body\" writes neither \
+                  \"max_completion_tokens\" nor \"max_tokens\", so a reply may run as long as the \
+                  service lets it";
+    let ollama = "the model \"reader\" is an ollama model whose only token cap is \
+                  \"max_completion_tokens\", which Ollama does not obey: write \"max_tokens\" in \
+                  its \"body\" as well";
+    assert_eq!(
+        text(&lines.stdout),
+        format!(
+            "threading.json:4:5: warning: {no_cap}\n\
+             threading.json:5:5: warning: {ollama}\n\
+             weave.json: reaches \"writer\": $WRITER_URL, key $WRITER_KEY, service openrouter\n\
+             weave.json: reaches \"reader\": http://127.0.0.1:9/v1/chat/completions, no key, service ollama\n"
+        )
+    );
+    assert_eq!(json.status.code(), Some(0));
+    let said: serde_json::Value = support::slashed_json(&json.stdout)?;
+    assert_eq!(
+        said["reaches"],
+        serde_json::json!([
+            { "model": "writer", "bound": true, "url": "$WRITER_URL", "key": "$WRITER_KEY", "service": "openrouter" },
+            { "model": "reader", "bound": true, "url": "http://127.0.0.1:9/v1/chat/completions", "key": null, "service": "ollama" }
+        ])
+    );
+    assert_eq!(
+        said["threading_warnings"],
+        serde_json::json!([
+            { "line": 4, "column": 5, "path": "/models/writer", "code": "no-token-cap", "message": no_cap },
+            { "line": 5, "column": 5, "path": "/models/reader", "code": "ollama-cap-not-obeyed", "message": ollama }
+        ])
+    );
+
+    // Capped by `max_tokens`, or by both, an Ollama model is not warned of;
+    // one bound by nothing reached says so.
+    folder.write(
+        "threading.json",
+        r#"{ "weave": "weave.json", "models": {
+             "reader": { "url": "http://127.0.0.1:9/v1/chat/completions", "model": "r", "service": "ollama",
+                         "body": { "max_completion_tokens": 50, "max_tokens": 50 } } } }"#,
+    )?;
+    let capped = folder.stol(&["check", "--host", "threading.json"])?;
+    let printed = text(&capped.stdout);
+    assert!(!printed.contains("warning"), "{printed}");
+    assert!(
+        printed.ends_with(
+            "weave.json: reaches \"writer\": not bound\n\
+             weave.json: reaches \"reader\": http://127.0.0.1:9/v1/chat/completions, no key, service ollama\n"
+        ),
+        "{printed}"
+    );
     Ok(())
 }
