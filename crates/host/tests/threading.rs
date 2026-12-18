@@ -232,7 +232,7 @@ fn stol_threading_unknown_keys_are_errors_that_name_them() {
 
 /// Every key a threading is read with, in the order the error lists them.
 /// A key added to the threading is added here.
-const KEYS: &str = "`weave`, `port`, `listen`, `data`, `leaves`, `token`, `adapters`, `log_keep`, `image`, `variables`, `loom`, `draft`, `$schema`";
+const KEYS: &str = "`weave`, `port`, `listen`, `data`, `leaves`, `token`, `adapters`, `log_keep`, `image`, `variables`, `models`, `loom`, `draft`, `$schema`";
 
 /// **`STOL-host`** (decision 0025, item 23.9). A word a threading does not
 /// have is a read error that names the word and lists every key that is

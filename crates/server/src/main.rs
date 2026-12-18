@@ -149,6 +149,7 @@ impl Cli {
             log_keep: None,
             image: None,
             variables: Vec::new(),
+            models: std::collections::BTreeMap::new(),
             old_loom: None,
             old_draft: None,
             schema: None,
