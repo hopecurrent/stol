@@ -1,4 +1,4 @@
-# 0056 — A weave sends to a sub weave, and stol has a standard library of them
+# 0056 — A weave sends to a sub weave, says what it reaches, and stol ships a standard library
 
 Date: 2026-12-17. Proposed, for the owner to mark up: nothing here is
 built, and no plan item is written, until the owner has read it. What is
@@ -92,6 +92,33 @@ All on 2026-12-17.
     to think about it like that. possibly comes with a scaffolding
     framework for weaves. or as separate project once your weave is up and
     running, idk."
+
+13. **A container is for what is unsafe, and there is something lighter
+    beside it.** "if final shape is containers lets go there. but... there
+    needs to be something more lightweight too. notifications, etc
+    shouldn't need to go through that." And: "containers are for the unsafe
+    things. a model that uses tools, e.g., but those are often not
+    necessary. drafting an email, not a tool." Asking a model does not go
+    through a container: "agree calling a model doesn't need to go through
+    container".
+
+14. **A weave is data, and programs are named, never held.** The writer:
+    programs live in images or the standard library, named with their
+    exact version, and a weave holds none. The owner: "right... that's what
+    stol would need to provide, trusted containers, right? and the standard
+    library, which is a set of commands it ships with, right?"
+
+15. **A weave says what it can reach, and a person approves it.** "weave
+    declares what it can reach, human approves". Of a permission model for
+    weaves that are shared: "agree".
+
+16. **The contract.** Of a weave saying what it takes and gives, so one
+    can be put with another without reading it: "contract yes."
+
+17. **How a person's own software comes into a container is a large
+    question, and open.** "big question on how users get their own software
+    into stol containers....? or do we just ship ones that are enough for
+    any agent to do most things it needs".
 
 ## Chosen by the writer
 
@@ -198,26 +225,46 @@ may change it.
    hears its rests, the sender is told at once and asks no more. Asking
    is the floor, and always works; being told is quicker.
 
-10. **A sub weave ends in calls.** Something still touches what is not a
-    stol: a sub weave's own states run commands, in its image (decision
-    0029) or on the device. Sub weaves give the contract and the order of
-    things; commands and images do the work. The shell line stays a
-    command like any other, and a threading that runs one says in `needs`
-    that it needs `sh`.
+10. **What a state does is one of three kinds, and only one needs a
+    container.**
 
-11. **The standard library is a folder of this repository.** `library/`,
-    one folder for each sub weave: its weave, its threading for each
-    place it runs, its image's file, and its cases of both kinds (point 8). The engine reads none of it and names none
-    of it: a sub weave of the library is reached as any other is, by what
-    a threading says. The two are released together, and the library can
-    leave for a repository of its own when something other than this
+    - **Built in: no program runs.** The stol itself does it: asks a
+      model, makes an HTTP request, says, waits, sends to a sub weave,
+      changes a record's shape. Nothing of unknown origin is started, so
+      there is no wall to build, and it is the same in every place a stol
+      runs, a Worker among them. These are forms of a call the engine
+      knows, as `send` is (point 3), each with what it takes and gives
+      said beforehand. A notice is this kind.
+    - **In a container.** Whatever runs a program: git, a test, a script,
+      what a model's tool does when the tool runs a command. The program
+      is in an image, and the container is the wall (decision 0029).
+    - **On the device, asked for one thing at a time.** Only what must
+      touch the device itself: a person's own files, a program on their
+      screen. A threading that does this says so in `needs`, and it is
+      what a person approves (point 16).
+
+    A step that only moves data or calls an address is built in; a step
+    that runs a program is in a container; a step that touches the device
+    is native and permitted. A shell line on the device is the third kind,
+    and stays possible and discouraged.
+
+11. **The standard library is what stol ships: the built-in calls, and
+    a few images it publishes.** The built-in calls are in the engine.
+    The images are in a folder of this repository, `library/`, one folder
+    each: the image's file, the commands it holds, the sub weaves written
+    over them, their threadings and their cases of both kinds (point 8).
+    A stol names an image by its digest, the hash of its content, never
+    by a tag that can move, so what runs is what was read. The engine
+    names none of them. The two are released together, and the library
+    can leave for a repository of its own when something other than this
     project needs it.
 
-12. **Its first four are what the design loop's commands do.** Ask a
-    model. Make an HTTP request. Read and change a git checkout. Check a
-    text against rules. The first to be written is asking a model: its
-    retries, its waits when a provider says to wait, and what it cost are
-    its states and its record's fields.
+12. **It holds what the design loop needs, and those are of both
+    kinds.** Built in: asking a model, and an HTTP request. In an image:
+    reading and changing a git checkout, and checking a text against
+    rules. The first to be written is asking a model: its retries, its
+    waits when a provider says to wait, and what it cost are its states
+    and its record's fields.
 
 13. **Changing a record's shape between calls is the language's, not a
     sub weave's.** Much of what a command does today is to pick fields
@@ -240,6 +287,25 @@ may change it.
     reason, that a weave is not stols chained together, no longer holds,
     and whether a threading may say where a forwarded record goes is not
     decided here.
+
+16. **A weave says what it can reach, in its own file, and a stol
+    holds it to that.** A key at a weave's top, `reaches`: the addresses
+    it calls, the variables it is handed (a key is one), the images it
+    runs, the sub weaves it sends to, and what of the device it touches.
+    A stol refuses, at the start, a weave that does what it did not say,
+    and a built-in call to an address not listed fails as a command that
+    could not be started does. Whoever takes a weave in reads this list
+    before it runs: `stol check` prints it, and a program over stol shows
+    it to its person to approve. Approving is that program's; saying and
+    holding is stol's.
+
+17. **"Trusted" means three things a stol can show, and nothing it
+    cannot.** What runs is known: an image is named by its digest. What it
+    can touch is closed unless opened: a container has no network, no
+    folder and no variable but those the threading hands it (decision
+    0031 has this for variables). Who made it is said: an image the
+    project publishes is signed by the project. A stol does not make a
+    program safe; it makes what runs known, limited and attributable.
 
 ## What a host does now
 
@@ -268,6 +334,21 @@ does exactly what it does today.
   it; whether the library gives stand-ins of its own is open.
 - The types `takes` and `gives` may write.
 
+- **How a person's own software comes into a container.** Three ways
+  are possible, and they are not exclusive: the project ships a few
+  general images, enough for most of what a model's tools do, and no more
+  than the design loop needs to begin with; a threading names any image by
+  its digest, which works today, and whoever names it answers for it; and
+  a weave lists the programs it needs by name, from which an image is
+  built over one of the project's. A person's own code is not in an image
+  at all: it is a folder the threading opens to the container. Which of
+  these, and in what order, is the owner's.
+- The names of the built-in forms of a call for asking a model and for
+  an HTTP request, and what each takes and gives.
+- How an image is signed and how a stol checks it.
+- What a model's tool is, in weavecode: whether a state that asks a model
+  may name tools, and how a tool that runs a command reaches a container.
+
 ## Consequences
 
 - A weave that only sends, and whose sub weaves run in images, needs on
@@ -278,6 +359,9 @@ does exactly what it does today.
   weaves need.
 - What a command kept in files beside it becomes a record's fields, read
   at `GET /records/{id}` like any other.
-- The engine gains one form of a call, two keys in a weave and two in
-  a threading, and `stol test` gains a way to run a threading. The library gains everything else, and the engine does
-  not depend on it.
+- The engine gains forms of a call (`send`, and the built-in ones), three
+  keys in a weave (`takes`, `gives`, `reaches`) and two in a threading,
+  and `stol test` gains a way to run a threading. The engine does not
+  depend on the library's images.
+- A weave that uses only built-in calls runs with no container, in every
+  place a stol runs, and can reach only what it lists.
