@@ -51,7 +51,8 @@ const CLUB: &str = r#"{
   }
 }"#;
 
-/// A file in the temporary directory, removed when dropped.
+/// A file in the temporary directory, removed when dropped, with the lock
+/// file a stol keeping its records there makes beside it (decision 0057).
 struct Scratch(PathBuf);
 
 impl Scratch {
@@ -76,6 +77,9 @@ impl Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
+        let mut lock = self.0.as_os_str().to_owned();
+        lock.push(".lock");
+        let _ = std::fs::remove_file(lock);
     }
 }
 

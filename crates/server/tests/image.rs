@@ -4,17 +4,22 @@
 //! **`STOL-command`.** Decision 0029, points 1 and 2: a weave's tools live
 //! in its image, and a laptop runs each command there, not with the
 //! machine's tools. The binary is run as a process, talked to over HTTP,
-//! with a fake `docker` first on its `PATH`: a small sh script that writes
-//! its arguments to a file and runs what comes after the image, in the
-//! weave's folder, as the image would in its working directory. So these
-//! tests need no Docker.
+//! with a fake `docker` first on its `PATH`. stol runs `docker` by its name,
+//! and the system finds it, so the fake is the tests' stand-in program
+//! named `docker` (`program::on_path`), found by the rule the real one is
+//! found by on each system. It runs a small sh script that writes its
+//! arguments to a file and runs what comes after the image, in the weave's
+//! folder, as the image would in its working directory. So these tests
+//! need no Docker.
 //!
 //! Decision 0031, point 4: the container is handed the variables the
 //! threading names. The fake writes each `-e NAME` it is given, and the
 //! value of `NAME` in its own environment, to a second file.
 
+#[path = "support/program.rs"]
+mod program;
+
 use std::error::Error;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -73,15 +78,18 @@ impl Weave {
             seen = weave.seen().display(),
             folder = weave.0.display(),
         );
-        weave.script("bin/docker", &docker)?;
+        program::on_path(
+            env!("CARGO_BIN_EXE_stand-in"),
+            weave.0.join("bin"),
+            "docker",
+            &docker,
+        )?;
         Ok(weave)
     }
 
     /// Write `body` as the sh script `name` in the folder, executable.
     fn script(&self, name: &str, body: &str) -> Result<(), Failure> {
-        let path = self.0.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n"))?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        program::program(self.0.join(name), body)?;
         Ok(())
     }
 
@@ -129,21 +137,7 @@ impl Weave {
         path: &str,
         variables: &[(&str, &str)],
     ) -> Result<(Child, String), Failure> {
-        let mut process = self
-            .command(more, path, variables)?
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()?;
-        let stdout = process.stdout.take().ok_or("the process has no stdout")?;
-        let mut lines = BufReader::new(stdout).lines();
-        let base = loop {
-            let line = lines.next_line().await?.ok_or("the stol never listened")?;
-            if let Some((_, url)) = line.split_once(" listening on ") {
-                break url.to_string();
-            }
-        };
-        Ok((process, base))
+        listening(self.command(more, path, variables)?).await
     }
 
     /// The binary, told to start on a threading of this weave with `more`
@@ -154,12 +148,7 @@ impl Weave {
         path: &str,
         variables: &[(&str, &str)],
     ) -> Result<Command, Failure> {
-        let mut threading = json!({ "weave": self.0.join("weave.json"), "port": 0 });
-        if let (Some(threading), Some(more)) = (threading.as_object_mut(), more.as_object()) {
-            threading.extend(more.clone());
-        }
-        let file = self.0.join("threading.json");
-        std::fs::write(&file, threading.to_string())?;
+        let file = self.threading(more)?;
         let mut command = Command::new(env!("CARGO_BIN_EXE_stol"));
         command
             .arg("--host")
@@ -170,10 +159,69 @@ impl Weave {
         Ok(command)
     }
 
+    /// The threading of this weave with `more` keys, on a free port,
+    /// written as `threading.json` in the folder: its path.
+    fn threading(&self, more: &Value) -> Result<PathBuf, Failure> {
+        let mut threading = json!({ "weave": self.0.join("weave.json"), "port": 0 });
+        if let (Some(threading), Some(more)) = (threading.as_object_mut(), more.as_object()) {
+            threading.extend(more.clone());
+        }
+        let file = self.0.join("threading.json");
+        std::fs::write(&file, threading.to_string())?;
+        Ok(file)
+    }
+
+    /// Whether the binary starts on a threading of this weave with `more`
+    /// keys: `Ok` when it listened, and it is then ended; else what it
+    /// said on its standard error as it ended without starting.
+    async fn starts(&self, more: &Value) -> Result<Result<(), String>, Failure> {
+        let mut process = self
+            .command(more, &self.path(), &[])?
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()?;
+        let stdout = process.stdout.take().ok_or("the process has no stdout")?;
+        let mut lines = BufReader::new(stdout).lines();
+        while let Some(line) = lines.next_line().await? {
+            if line.contains(" listening on ") {
+                process.kill().await?;
+                return Ok(Ok(()));
+            }
+        }
+        let output = process.wait_with_output().await?;
+        assert!(!output.status.success(), "{}", output.status);
+        Ok(Err(String::from_utf8_lossy(&output.stderr).into_owned()))
+    }
+
+    /// What `stol check --host` says of a threading of this weave with
+    /// `more` keys: `Ok` when it finds no fault, else what it printed.
+    async fn checked(&self, more: &Value) -> Result<Result<(), String>, Failure> {
+        let output = Command::new(env!("CARGO_BIN_EXE_stol"))
+            .args(["check", "--host"])
+            .arg(self.threading(more)?)
+            .env("PATH", self.path())
+            .output()
+            .await?;
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        match output.status.code() {
+            Some(0) => Ok(Ok(())),
+            Some(1) => Ok(Err(said)),
+            _ => Err(format!("{}: {said}", output.status).into()),
+        }
+    }
+
     /// The `PATH` with the fake `docker` first, the machine's after it.
     fn path(&self) -> String {
-        let machine = std::env::var("PATH").unwrap_or_default();
-        format!("{}:{machine}", self.0.join("bin").display())
+        let machine = std::env::var_os("PATH").unwrap_or_default();
+        let folders = std::iter::once(self.0.join("bin")).chain(std::env::split_paths(&machine));
+        std::env::join_paths(folders)
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default()
     }
 }
 
@@ -181,6 +229,25 @@ impl Drop for Weave {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// Spawn `command`, a stol told to start, and wait until it listens: the
+/// process, and the address it serves.
+async fn listening(mut command: Command) -> Result<(Child, String), Failure> {
+    let mut process = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    let stdout = process.stdout.take().ok_or("the process has no stdout")?;
+    let mut lines = BufReader::new(stdout).lines();
+    let base = loop {
+        let line = lines.next_line().await?.ok_or("the stol never listened")?;
+        if let Some((_, url)) = line.split_once(" listening on ") {
+            break url.to_string();
+        }
+    };
+    Ok((process, base))
 }
 
 /// Post `records` to the stol at `base`, and wait until it holds `count`
@@ -496,5 +563,122 @@ async fn decision_0031_point_4_a_name_that_is_not_a_variables_refuses_the_start(
         );
     }
     assert_eq!(weave.calls(), Vec::<String>::new());
+    Ok(())
+}
+
+/// [`one_line`], its state running `command`.
+fn running(command: &Value) -> Value {
+    let mut weave = one_line();
+    weave["state"]["line"]["run"] = command.clone();
+    weave
+}
+
+/// `said` with each `\` of a path written `/`, as the start and `stol
+/// check` each join a path's parts as their system does.
+fn slashed(said: &str) -> String {
+    said.replace('\\', "/")
+}
+
+/// **`STOL-command`.** Decision 0029, points 1 and 2; finding 163. With an
+/// `image`, the start asks only that a leaf file is there, on every
+/// system, since the image runs it: a leaf in `leaves/` that is there
+/// starts, and so does a list whose program is a path this machine does
+/// not have, a file in the image. A name with no leaf file, and a folder
+/// where a leaf file is looked for, still refuse the start. Without an
+/// image each is as before: the list's path is looked for here, and
+/// refuses the start. `stol check --host` answers each as the start does.
+/// The list's path is written as a weave for an image writes it, with `/`,
+/// from the image's root.
+#[tokio::test]
+async fn decision_0029_with_an_image_the_start_asks_only_that_a_leaf_file_is_there() -> TestResult {
+    let weave = Weave::new("asks", &one_line())?;
+    std::fs::create_dir_all(weave.0.join("leaves").join("folder"))?;
+    let nowhere = PathBuf::from("/stol-image-test-nowhere/check");
+    let leaves = weave.0.join("leaves");
+    let refused = |name: &str, path: &Path, why: &str| {
+        Some(format!("command {name:?}: {}: {why}", path.display()))
+    };
+    let absent = refused("absent", &leaves.join("absent"), "there is no such file");
+    let folder = refused("folder", &leaves.join("folder"), "it is not a file");
+    let listed = nowhere.to_string_lossy().into_owned();
+    // Each command, and why the start refuses it with an image and
+    // without one, `None` where it starts.
+    let cases = [
+        (json!("named"), None, None),
+        (
+            json!([listed, "an argument"]),
+            None,
+            refused(&listed, &nowhere, "there is no such file"),
+        ),
+        (json!("absent"), absent.clone(), absent),
+        (json!("folder"), folder.clone(), folder),
+    ];
+
+    for (command, with_image, without) in cases {
+        std::fs::write(weave.0.join("weave.json"), running(&command).to_string())?;
+        for (more, refusal) in [
+            (json!({ "image": IMAGE }), with_image),
+            (json!({}), without),
+        ] {
+            let started = weave.starts(&more).await?;
+            let checked = weave.checked(&more).await?;
+            match refusal {
+                None => {
+                    assert_eq!(started, Ok(()), "{command} with {more}");
+                    assert_eq!(checked, Ok(()), "{command} with {more}");
+                }
+                Some(why) => {
+                    let why = slashed(&why);
+                    let started = slashed(&started.err().unwrap_or_default());
+                    let checked = slashed(&checked.err().unwrap_or_default());
+                    assert!(started.contains(&why), "{command} with {more}: {started}");
+                    assert!(checked.contains(&why), "{command} with {more}: {checked}");
+                }
+            }
+        }
+    }
+    assert_eq!(weave.calls(), Vec::<String>::new());
+    Ok(())
+}
+
+/// **`STOL-command`.** Decision 0029, point 1: the program is `docker`,
+/// found on the `PATH` the stol was started with, on every system. A
+/// system may look elsewhere first when it starts a program by its name:
+/// Windows looks in the folder of the program that starts it, `System32`
+/// and the Windows folder, where a runner may hold a `docker` of its own.
+/// Here a copy of the stol is run from a folder that holds a second
+/// `docker`, which writes that it ran and fails; the one the stol's
+/// `PATH` names first is the one that runs the command.
+#[tokio::test]
+async fn decision_0029_docker_is_the_one_the_path_finds_first() -> TestResult {
+    let weave = Weave::new("first", &one_line())?;
+    let beside = weave.0.join("beside");
+    std::fs::create_dir_all(&beside)?;
+    let stol = beside.join(
+        Path::new(env!("CARGO_BIN_EXE_stol"))
+            .file_name()
+            .ok_or("the stol has no name")?,
+    );
+    // Made as every program of the tests is, never open to write here.
+    program::copied(env!("CARGO_BIN_EXE_stol"), &stol)?;
+    let wrong = weave.0.join("wrong.log");
+    program::on_path(
+        env!("CARGO_BIN_EXE_stand-in"),
+        &beside,
+        "docker",
+        &format!(r"printf 'ran\n' >{}; exit 1", program::word(&wrong)),
+    )?;
+    let mut command = Command::new(&stol);
+    command
+        .arg("--host")
+        .arg(weave.threading(&json!({ "image": IMAGE }))?)
+        .env("PATH", weave.path());
+    let (process, base) = listening(command).await?;
+
+    let states = settled(&base, &[json!({})], 1, &["line"]).await?;
+    drop(process);
+    assert!(!wrong.exists(), "the docker beside the stol ran");
+    assert_eq!(states, ["done"]);
+    assert_eq!(weave.calls().len(), 1, "{:?}", weave.calls());
     Ok(())
 }
