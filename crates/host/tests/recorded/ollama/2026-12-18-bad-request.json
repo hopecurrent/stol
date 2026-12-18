@@ -1,0 +1,25 @@
+{
+  "service": "ollama",
+  "version": "0.35.0",
+  "date": "2026-12-18",
+  "sent": {
+    "model": "gpt-oss:20b",
+    "messages": "Say hello.",
+    "stream": false
+  },
+  "status": 400,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "date": "Fri, 18 Dec 2026 17:44:50 GMT"
+  },
+  "body": {
+    "error": {
+      "message": "json: cannot unmarshal string into Go struct field ChatCompletionRequest.messages of type []openai.Message",
+      "type": "invalid_request_error",
+      "param": null,
+      "code": null
+    }
+  },
+  "ends": "refused",
+  "extends": []
+}

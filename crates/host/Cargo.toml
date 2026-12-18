@@ -18,3 +18,7 @@ sha2 = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true }
+# The recorded replies checked against the pinned schemas (plan item 40.4;
+# decision 0059, point 16): the tests only. Its default features fetch
+# schemas over the network and from files; the tests need neither.
+jsonschema = { version = "0.66", default-features = false }

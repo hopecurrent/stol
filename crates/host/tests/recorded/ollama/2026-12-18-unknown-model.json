@@ -1,0 +1,31 @@
+{
+  "service": "ollama",
+  "version": "0.35.0",
+  "date": "2026-12-18",
+  "sent": {
+    "model": "no-such-model:1b",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Say hello."
+      }
+    ],
+    "stream": false,
+    "max_completion_tokens": 50
+  },
+  "status": 404,
+  "headers": {
+    "content-type": "application/json",
+    "date": "Fri, 18 Dec 2026 17:44:49 GMT"
+  },
+  "body": {
+    "error": {
+      "message": "model 'no-such-model:1b' not found",
+      "type": "not_found_error",
+      "param": null,
+      "code": null
+    }
+  },
+  "ends": "refused",
+  "extends": []
+}

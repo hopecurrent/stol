@@ -1,0 +1,54 @@
+{
+  "service": "ollama",
+  "version": "0.35.0",
+  "date": "2026-12-18",
+  "sent": {
+    "model": "gpt-oss:20b",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Is 91 a prime number? Answer yes or no, then one sentence why."
+      }
+    ],
+    "stream": false,
+    "max_completion_tokens": 8,
+    "reasoning_effort": "high"
+  },
+  "status": 200,
+  "headers": {
+    "content-type": "application/json",
+    "date": "Fri, 18 Dec 2026 17:44:48 GMT"
+  },
+  "body": {
+    "id": "chatcmpl-332",
+    "object": "chat.completion",
+    "created": 1797615888,
+    "model": "gpt-oss:20b",
+    "system_fingerprint": "fp_ollama",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "No, because 91 = 7 × 13.",
+          "reasoning": "The user question: \"Is 91 a prime number? Answer yes or no, then one sentence why.\" We need to answer, presumably \"No, because 91 = 7 x 13.\" That is one sentence. The format: \"No, because 91 equals 7 times 13.\" That should be enough. The user explicitly wants \"yes or no\" first, then one sentence why. So: \"No, because 91 is divisible by 7 and 13.\" That is a clear sentence. It's good.\n\nWe need to do no further elaboration. The user wants a single sentence with justification. So we output: \"No, because 91 = 7 × 13.\" That fits. I need to provide exactly one sentence after the yes/no. It should not exceed that. So output: \"No, because 91 = 7 × 13.\" That does it. In compliance with the instruction."
+        },
+        "finish_reason": "stop"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 84,
+      "prompt_tokens_details": {
+        "cached_tokens": 79
+      },
+      "completion_tokens": 214,
+      "total_tokens": 298
+    }
+  },
+  "ends": "completed",
+  "extends": [
+    "ollama-reasoning",
+    "ollama-no-logprobs",
+    "ollama-ignores-max-completion-tokens"
+  ]
+}

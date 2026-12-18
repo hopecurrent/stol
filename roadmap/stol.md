@@ -1349,7 +1349,7 @@ the line.
   ending that completed lays its patch over the record; one that failed hands what it says to
   the ways out for one try, as `query`. No IO. Brief:
   `design/work/40.3-the-engine-steps-an-ask.md`. Blocked by 40.1. Size XS.
-- [ ] **40.4** — The recorded replies (decision 0059, points 16 and 17). `scripts/record-reply`
+- [x] **40.4** — The recorded replies (decision 0059, points 16 and 17). `scripts/record-reply`
   asks one service one question written for recording and writes one file under
   `crates/host/tests/recorded/<service>/`, named by date and what it shows, holding only what
   point 17 lets through. A copy of the six schemas, from the pinned file, goes into

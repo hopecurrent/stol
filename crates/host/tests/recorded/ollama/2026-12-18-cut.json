@@ -1,0 +1,53 @@
+{
+  "service": "ollama",
+  "version": "0.35.0",
+  "date": "2026-12-18",
+  "sent": {
+    "model": "gpt-oss:20b",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Write the numbers from one to fifty in words, separated by commas."
+      }
+    ],
+    "stream": false,
+    "max_tokens": 120,
+    "reasoning_effort": "low"
+  },
+  "status": 200,
+  "headers": {
+    "content-type": "application/json",
+    "date": "Fri, 18 Dec 2026 17:44:46 GMT"
+  },
+  "body": {
+    "id": "chatcmpl-278",
+    "object": "chat.completion",
+    "created": 1797615886,
+    "model": "gpt-oss:20b",
+    "system_fingerprint": "fp_ollama",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "one, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve, thirteen, fourteen, fifteen, sixteen, seventeen, eighteen, nineteen, twenty, twenty-one, twenty-two, twenty-three, twenty-four, twenty-five, twenty-six, twenty-seven, twenty-eight, twenty-nine, thirty, thirty-one, thirty-two, thirty-three,",
+          "reasoning": "Need to output numbers 1-50 in words separated by commas. Provide \"one, two, three, four, five, ...\". Ensure up to fifty."
+        },
+        "finish_reason": "length"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 81,
+      "prompt_tokens_details": {
+        "cached_tokens": 76
+      },
+      "completion_tokens": 120,
+      "total_tokens": 201
+    }
+  },
+  "ends": "cut",
+  "extends": [
+    "ollama-reasoning",
+    "ollama-no-logprobs"
+  ]
+}
