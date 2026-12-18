@@ -152,11 +152,20 @@ sha256_of() {
     fi
 }
 
+# jq -r with the arguments given, and its exit status: each line of its
+# answer without a carriage return. A jq built for Windows ends each line it
+# writes with one, which a sh would keep in every name read; its --binary,
+# which would not, is not in every jq.
+json() {
+    json_said=$(jq -r "$@") || return
+    [ -z "$json_said" ] || printf '%s\n' "$json_said" | tr -d '\r'
+}
+
 # The weave a threading names, read from the threading's directory.
 weave_of() {
     threading=$1
     [ -f "$threading" ] || stop "$threading is not here: it names the weave that is deployed"
-    name=$(jq -r '.weave // empty | strings' "$threading") ||
+    name=$(json '.weave // empty | strings' "$threading") ||
         stop "$threading is not JSON"
     [ -n "$name" ] || stop "$threading names no weave: say which with \"weave\""
     [ -f "$dir/$name" ] || stop "$dir/$name, the weave $threading names, is not here"
@@ -168,7 +177,7 @@ weave_of() {
 # and its name, in order; nothing when there is none. No leaf is a request
 # until plan item 29.1 is built, so every state with a command is listed.
 worker_refuses() {
-    states=$(jq -r '[(.state // {}) | to_entries[] | .key as $state | .value
+    states=$(json '[(.state // {}) | to_entries[] | .key as $state | .value
         | objects | to_entries[] | select(.key == "run" or .key == "take" or .key == "query")
         | "\($state): \(.key) \(.value | if type == "array" then (.[0] // "") else . end | tojson)"]
         | sort | join(", ")' "$1") || stop "$1 is not JSON"
@@ -179,7 +188,7 @@ worker_refuses() {
 # Every variable a threading names: its token, an adapter's address and
 # headers, and `variables`.
 names_in() {
-    jq -r '[.token.env?, (.adapters[]? | .url.env?, (.headers[]? | .env?)), .variables[]?]
+    json '[.token.env?, (.adapters[]? | .url.env?, (.headers[]? | .env?)), .variables[]?]
         | map(strings) | unique[]' "$1"
 }
 
@@ -196,7 +205,7 @@ ask_health() {
     waited=0 seen="no answer"
     while :; do
         if body=$(curl -fsS --max-time 10 "$url" 2>/dev/null); then
-            seen=$(printf '%s' "$body" | jq -r '.weave.sha256 // "none" | strings' 2>/dev/null) ||
+            seen=$(printf '%s' "$body" | json '.weave.sha256 // "none" | strings' 2>/dev/null) ||
                 seen="an answer that is not health JSON"
             if [ "$seen" = "$want" ]; then
                 echo "deployed: $url serves the weave $want"
@@ -236,7 +245,7 @@ deploy_fly() {
             printf '+ %s\n' "$(quoted fly secrets list --app "$FLY_APP" --json)"
             held=$(fly secrets list --app "$FLY_APP" --json) ||
                 stop "fly secrets list failed: the app $FLY_APP must exist (fly apps create) with its secrets set (fly secrets set) first"
-            names=$(printf '%s' "$held" | jq -r '.[] | (.Name // .name) | strings') ||
+            names=$(printf '%s' "$held" | json '.[] | (.Name // .name) | strings') ||
                 stop "fly secrets list did not answer a JSON list"
             absent=""
             for name in $needed; do
@@ -274,7 +283,7 @@ deploy_cloudflare() {
         printf '+ %s\n' "$(quoted wrangler secret list --config "$config" --format json)"
         held=$(wrangler secret list --config "$config" --format json) ||
             stop "wrangler secret list failed: put STOL_TOKEN first (wrangler secret put STOL_TOKEN --config $config)"
-        printf '%s' "$held" | jq -r '.[] | .name | strings' | grep -qx STOL_TOKEN ||
+        printf '%s' "$held" | json '.[] | .name | strings' | grep -qx STOL_TOKEN ||
             stop "STOL_TOKEN is not a secret of the Worker, so its stol would be open to anyone: wrangler secret put STOL_TOKEN --config $config. Nothing was deployed"
     fi
 

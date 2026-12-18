@@ -640,3 +640,51 @@ fn stol_worker_requests_deploy_refuses_a_weave_with_commands_for_cloudflare() ->
     }
     Ok(())
 }
+
+impl Place {
+    /// Make the place's `jq` one that ends each line it writes with a
+    /// carriage return, as a jq built for Windows does: the machine's own,
+    /// its answer turned so by `awk`, its exit status kept.
+    fn jq_ending_lines_as_on_windows(&self) -> Result<(), Box<dyn Error>> {
+        let jq = found("jq").ok_or("jq is not on this machine's PATH")?;
+        program::program(
+            self.0.join("bin/jq"),
+            &format!(
+                "said=$({} \"$@\") || exit\n\
+                 [ -z \"$said\" ] || printf '%s\n' \"$said\" | awk '{{ printf \"%s\r\n\", $0 }}'",
+                program::word(jq)
+            ),
+        )?;
+        Ok(())
+    }
+}
+
+/// Plan item 23.18; decision 0029, point 3. A `jq` that ends each line it
+/// writes with a carriage return, as a jq built for Windows does, is read
+/// as any other: the weave a threading names, the variables it reads, the
+/// secrets a place holds and the SHA-256 its health serves are each found,
+/// and the deploys to Fly.io and to Cloudflare end 0.
+#[test]
+fn deploy_reads_a_jq_that_ends_its_lines_as_on_windows() -> TestResult {
+    let place = Place::new("deploy-jq-windows")?;
+    place.jq_ending_lines_as_on_windows()?;
+    let want = sha256_of(&repo().join(ISSUES).join("issues.stol.json"))?;
+    let fly = place.deploy(&[ISSUES, "fly"], &fly_env(&health(&want)))?;
+    assert_eq!(fly.code(), Some(0), "{}", fly.stderr());
+    assert!(fly.stdout().contains(&format!("serves the weave {want}")));
+    assert_eq!(fly.of("fly").len(), 2, "{:?}", fly.calls);
+
+    let worker = place.worker(REQUESTS_ONLY)?;
+    let want = sha256_of(&worker.join("w.stol.json"))?;
+    let cloudflare = place.deploy(
+        &[&worker.to_string_lossy(), "cloudflare"],
+        &cloudflare_env(&health(&want)),
+    )?;
+    assert_eq!(cloudflare.code(), Some(0), "{}", cloudflare.stderr());
+    assert!(
+        cloudflare
+            .stdout()
+            .contains(&format!("serves the weave {want}"))
+    );
+    Ok(())
+}
