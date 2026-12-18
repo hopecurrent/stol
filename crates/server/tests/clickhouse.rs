@@ -8,11 +8,15 @@
 //! is posted as a writer and read back as a reader, what a weave named of
 //! a record (decision 0039) with it, and `stol dash` reads them as the
 //! reader and is refused as the writer. The test that needs
-//! Docker is skipped, and says so, when `docker` cannot be run; the
-//! pipeline's runner has it.
+//! Docker is skipped, and says so, when `docker` cannot be run, or runs no
+//! Linux container, which ClickHouse's image is: the pipeline's Linux
+//! runner has one; its Windows runner's `docker` runs Windows containers
+//! alone, and its macOS runner has none.
+
+#[path = "support/program.rs"]
+mod program;
 
 use std::error::Error;
-use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
@@ -54,10 +58,10 @@ fn adapters() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../adapters")
 }
 
-/// `setup <args>`, told the ClickHouse at `endpoint` with `key`.
+/// `setup <args>`, told the ClickHouse at `endpoint` with `key`, run by its
+/// name as a person runs it.
 fn setup(endpoint: &str, key: &str, args: &[&str]) -> Result<Output, Failure> {
-    Ok(Command::new("bash")
-        .arg(adapters().join("clickhouse/setup"))
+    Ok(program::by_name(adapters().join("clickhouse/setup"))
         .args(args)
         .env("CLICKHOUSE_ENDPOINT", endpoint)
         .env("CLICKHOUSE_ADMIN_KEY", key)
@@ -94,16 +98,20 @@ fn credentials(endpoint: &str, key: &str, role: &str) -> Result<(String, String)
     Ok((user.to_string(), password.to_string()))
 }
 
-/// 24 letters and digits from `/dev/urandom`: the throwaway `default`'s
-/// password.
-fn random() -> Result<String, Failure> {
+/// 24 letters and digits: the throwaway `default`'s password. They are
+/// drawn from the keys the standard library takes from the system's own
+/// source of random bytes for each hash map, on every system; a file such
+/// as `/dev/urandom` is not there on each.
+fn random() -> String {
+    use std::hash::{BuildHasher, RandomState};
     const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    let mut bytes = [0u8; 24];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes
-        .iter()
-        .map(|b| char::from(ALPHABET[usize::from(*b) % ALPHABET.len()]))
-        .collect())
+    let keys = RandomState::new();
+    (0..24u8)
+        .map(|at| {
+            let drawn = keys.hash_one(at) % ALPHABET.len() as u64;
+            char::from(ALPHABET[drawn as usize])
+        })
+        .collect()
 }
 
 /// A ClickHouse in Docker, removed when dropped.
@@ -123,25 +131,38 @@ impl Drop for ClickHouse {
     }
 }
 
-/// Whether `docker` can be run here. When it cannot, the test says on
-/// stderr that it is skipped.
+/// Whether `docker` can be run here and runs Linux containers, as
+/// ClickHouse's image is one: its engine says the system it runs
+/// containers of. When it cannot, the test says on stderr that it is
+/// skipped, and why.
 fn docker_is_here(test: &str) -> bool {
-    let here = Command::new("docker")
-        .args(["version"])
-        .stdout(Stdio::null())
+    let engine = Command::new("docker")
+        .args(["version", "--format", "{{.Server.Os}}"])
+        .stdin(Stdio::null())
         .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
-    if !here {
-        eprintln!("{test}: skipped, because docker cannot be run here");
+        .output();
+    let system = match engine {
+        Ok(said) if said.status.success() => {
+            String::from_utf8_lossy(&said.stdout).trim().to_string()
+        }
+        _ => {
+            eprintln!("{test}: skipped, because docker cannot be run here");
+            return false;
+        }
+    };
+    if system != "linux" {
+        eprintln!(
+            "{test}: skipped, because docker here runs {system:?} containers, not Linux ones, and {IMAGE} is a Linux image"
+        );
+        return false;
     }
-    here
+    true
 }
 
 /// Start a ClickHouse whose `default` has a random password, published on
 /// a free port of 127.0.0.1, and wait until it answers.
 async fn start(client: &reqwest::Client) -> Result<ClickHouse, Failure> {
-    let key = random()?;
+    let key = random();
     let name = format!("stol-clickhouse-test-{}", std::process::id());
     // The password reaches docker in its environment, not as an argument.
     let started = Command::new("docker")
@@ -543,4 +564,19 @@ fn decision_0037_http_only_to_this_machine() -> TestResult {
         }
     }
     Ok(())
+}
+
+/// Decision 0037. The throwaway ClickHouse's password is made on every
+/// system: 24 letters and digits, not the same twice.
+#[test]
+fn decision_0037_a_throwaway_password_is_made_on_every_system() {
+    let (one, two) = (random(), random());
+    for password in [&one, &two] {
+        assert_eq!(password.len(), 24, "{password}");
+        assert!(
+            password.chars().all(|c| c.is_ascii_alphanumeric()),
+            "{password}"
+        );
+    }
+    assert_ne!(one, two);
 }

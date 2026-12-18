@@ -97,6 +97,34 @@ fn stol_command_line_named_by_nothing_is_run_as_written() {
     );
 }
 
+/// **`STOL-command`**; finding 167. A line, or a list's first item, that
+/// holds `\` is a path or a command line, never a name looked up in the
+/// leaves folder, on every system: `\` divides a path's folders on
+/// Windows, and the same weave runs on either system. Found, each is run
+/// as it is written.
+#[test]
+fn stol_command_a_line_holding_a_backslash_is_not_a_name() {
+    let everything = |line: &str| Some(format!("leaves/{line}"));
+    let list = |items: &[&str]| Line::List(items.iter().map(ToString::to_string).collect());
+
+    for line in [r"C:\x\check", r"a\b", r"\check", r"check\"] {
+        assert_eq!(
+            Leaves::none().for_line(line, everything),
+            Leaf::command(line),
+            "{line}"
+        );
+        assert_eq!(
+            Leaves::none().found(Line::String(line.to_string()), everything),
+            (Line::String(line.to_string()), DEFAULT_LIMIT),
+            "{line}"
+        );
+    }
+    assert_eq!(
+        Leaves::none().found(list(&[r"C:\x\check", "a b"]), everything),
+        (list(&[r"C:\x\check", "a b"]), DEFAULT_LIMIT)
+    );
+}
+
 /// **`STOL-leaf`.** A written leaf with no limit has [`DEFAULT_LIMIT`];
 /// one that writes only a limit names no command. One with a key it does
 /// not know does not parse, and the error names the keys a leaf has: a

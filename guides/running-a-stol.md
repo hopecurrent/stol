@@ -42,6 +42,37 @@ key it knows. The flags `--weave`, `--port`, `--listen`, `--data` and
 `--run <name>=<command>` each say one of these, and a flag given beside
 `--host` stands over the file.
 
+### One stol for each `data`
+
+One stol at a time keeps its records in a file. While a stol runs with
+`data`, it holds a lock on a small file beside it, named as the `data`
+file with `.lock` added: `dev.journal.lock` beside `dev.journal`. A
+second stol started over the same file does not start, and says another
+stol is running with its records there. The lock file holds nothing, and
+is left behind when the stol stops; a stol that was killed leaves it too,
+and it stops no one, since the lock ends with the stol that held it. The
+records file itself is not locked: a program can read it, or copy it
+for a backup, while the stol runs. On Windows the stol holds it open to
+write, so a program that asks that no other program be writing the file
+is refused; copying it, and most programs that read it, are not. A stol
+whose `data` is in a folder it cannot write to does not start, as it
+cannot make the lock file there. Nor does one whose `data` is on a file
+system that refuses the lock, as an NFSv3 mount with no lock daemon and
+some SMB and AFP mounts do: it says the lock file cannot be locked. A
+stol with no `data` keeps its records in memory and takes no lock.
+
+The lock file is found by the records file's full path, its links
+resolved, so a symbolic link to the file finds the same lock. Where the
+system cannot resolve the path, as on some RAM disks and network drives
+on Windows, it is named from the path as given, beside the file, and a
+symbolic link to the file itself finds another.
+
+Do not shorten the records file, or put an older copy in its place, while
+the stol runs. A stol that finds its file shorter than what it wrote
+writes nothing more: every request that would change a record fails, and
+says so, until the stol is started again, when it reads the file as it
+is then.
+
 ### Where a command is found
 
 The host finds a command in this order: the threading's `leaves`, then

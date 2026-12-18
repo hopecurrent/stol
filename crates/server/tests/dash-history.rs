@@ -5,6 +5,9 @@
 //! process, beside stols started here and a stand-in for ClickHouse; no
 //! spec id names the dashboard yet, so each test names the decision.
 
+#[path = "support/program.rs"]
+mod program;
+
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -13,13 +16,11 @@ use std::time::{Duration, Instant};
 
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use nix::sys::signal::{Signal, kill};
-use nix::unistd::Pid;
 use serde_json::{Value, json};
 use stol_server::stol::RunningStol;
 use stol_server::threading::{self, Threading};
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 
 type Failure = Box<dyn Error + Send + Sync>;
 type TestResult = Result<(), Failure>;
@@ -135,7 +136,7 @@ impl Dash {
         more: &[&str],
         reader: bool,
     ) -> Result<Self, Failure> {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_stol"));
+        let mut command = program::stoppable(env!("CARGO_BIN_EXE_stol"));
         command
             .arg("dash")
             .args(threadings)
@@ -176,8 +177,7 @@ impl Dash {
     }
 
     async fn stop(mut self) -> TestResult {
-        let id = self.process.id().ok_or("dash has no ID")?;
-        kill(Pid::from_raw(i32::try_from(id)?), Signal::SIGTERM)?;
+        program::ask_to_stop(&self.process).await?;
         let status = self.process.wait().await?;
         assert!(status.success(), "{status}");
         Ok(())
@@ -234,8 +234,8 @@ async fn dash_shows_what_happened_from_the_file_adapter() -> TestResult {
     let file = scratch.0.join("kept.jsonl");
     let line = format!(
         "STOL_EVENTS_FILE={} {}",
-        file.display(),
-        append_to_file().display()
+        program::word(&file),
+        program::word(append_to_file())
     );
     let (running, threading) = stol(
         &scratch,

@@ -302,8 +302,9 @@ fn read_weave(path: &Path) -> io::Result<(Weave, String)> {
 /// not pass.
 ///
 /// With a `journal` the stol keeps its records in that file and carries on
-/// from it when it starts again ([`Journal`]); with none it keeps them in
-/// memory.
+/// from it when it starts again ([`Journal`]), holding its lock while it
+/// runs, so a second stol over the same file does not start
+/// (`STOL-writer`); with none it keeps them in memory, and takes no lock.
 ///
 /// The weave's `leaves/` folder is beside its file: that is where the
 /// host looks for an effect's command when the threading names none and
@@ -312,13 +313,15 @@ fn read_weave(path: &Path) -> io::Result<(Weave, String)> {
 /// **`STOL-command`.** A command that would be run as a file, in that
 /// folder or at a path a list names, is looked for before the stol starts:
 /// one that is not there or cannot be run is refused, as
-/// `command::missing` says, and the stol does not start.
+/// `command::missing` says, and the stol does not start. With an `image`,
+/// a file in that folder is only looked for, since the image runs it, not
+/// this machine.
 ///
 /// # Errors
 ///
 /// An [`io::Error`] when the weave's document cannot be read or is not
 /// a stol, when a command it names is missing, when the journal cannot be
-/// opened, and as [`stol::start`].
+/// opened or its lock cannot be taken, and as [`stol::start`].
 pub fn start_on(
     path: &Path,
     listener: TcpListener,
@@ -343,7 +346,8 @@ fn start_named(
     config.weave = Some(written);
     config.folder = path.parent().map(Path::to_path_buf);
     let folder = config.folder.clone().unwrap_or_default();
-    let missing = command::missing(&config.leaves, &parts.commands, &folder);
+    let inside = config.image.is_some();
+    let missing = command::missing(&config.leaves, &parts.commands, &folder, inside);
     if !missing.is_empty() {
         return Err(io::Error::other(format!(
             "weave {}: {}",

@@ -57,8 +57,12 @@ from ([its notes](design/releases/v0.1.0-rc.1.md)).
 
 ## Install
 
-You need `git`, and macOS with Homebrew or Linux. `scripts/setup`
-installs the rest, the Rust toolchain included, and says what is there.
+You need `git`, and macOS with Homebrew, Linux, or Windows with Git for
+Windows. `scripts/setup` installs the rest, the Rust toolchain included,
+and says what is there. On Windows, run it and everything below in Git
+Bash, with rustup installed first (https://rustup.rs): there it installs
+only what rustup and npm can, and names what is missing. A stol runs a
+command's line with `sh`, which on Windows is Git's.
 
 ```bash
 git clone https://github.com/hopecurrent/stol.git
@@ -67,8 +71,8 @@ scripts/setup
 cargo build --release --bin stol
 ```
 
-The binary is `target/release/stol`. The commands below are written as
-`stol`: put the binary on your `PATH`, or write
+The binary is `target/release/stol`, `stol.exe` on Windows. The
+commands below are written as `stol`: put the binary on your `PATH`, or write
 `cargo run --bin stol --` in its place.
 
 ## Quick start

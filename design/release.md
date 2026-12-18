@@ -3,7 +3,7 @@
 Written 2026-12-11, for the session that cuts it. The owner asked for it:
 "get ready to cut a release. write a report on what needs to be done and
 the steps." Rewritten late the same day for the first release candidate,
-`v0.1.0-rc.1`, against `main` at `1de258b` and the pull requests then
+`v0.1.0-rc.1`, against `main` at `5bc3857` and the pull requests then
 (none open). Read `AGENTS.md` and `design/handoff.md` first.
 
 - The candidate's decision: `design/decisions/0040-the-first-release-candidate.md`.
@@ -12,6 +12,13 @@ the steps." Rewritten late the same day for the first release candidate,
   0049, and "From `v0.1.0-rc.2`" below, written 2026-12-14. What is above
   that section is as written for the first candidate.
 - The draft notes of the release itself: `design/releases/v0.1.0.md`.
+- From the release after `v0.1.0-rc.2` a release also carries a program
+  for Windows, and the check runs on Windows: decision 0054, point 8, and
+  "Windows" below, written 2026-12-17.
+- History was rewritten on 2026-12-18 to remove personal data: a commit
+  made before that date has another hash in an old clone than the one
+  cited here, and a build of an existing release still reports the hash
+  it was built from, the old one.
 
 ## What the owner has said
 
@@ -79,7 +86,7 @@ the first writing's questions:
   `pages.dev`, `ts.net` and `.internal`, and the usual shapes of a token
   or private key, found only test fixtures (`clickhouse.example`,
   `abc.clickhouse.cloud`, `a.internal`). Run again over the tree at
-  `1de258b` (not its history) for IPv4 addresses, those hostnames and
+  `5bc3857` (not its history) for IPv4 addresses, those hostnames and
   the shapes of a GitHub, OpenAI or AWS key or a private key: only
   placeholders (`*.example.workers.dev`, `an-app.fly.dev`,
   `my-issues.fly.dev`, `abc123.eu-west-1.aws.clickhouse.cloud`) and
@@ -189,8 +196,71 @@ and checks against that, is told when an asset was replaced.
 **What it does not do.** Nothing is signed and no list of what a build
 contains is written: `git-code-signed-release` and `git-sbom`, in the
 table below, now have something to bind, and are not met. No image is
-published. macOS on x86_64 and Windows are not built. `scripts/release`
-is still not written.
+published. macOS on x86_64 is not built. `scripts/release` is still not
+written.
+
+## Windows
+
+Written 2026-12-17, for plan item 39.3 (decision 0054, point 8). It adds
+to "From `v0.1.0-rc.2`" above; what is not said here is as written there.
+
+**The asset.** The release workflow builds a fourth target, on GitHub's
+`windows-2025`, with the same `cargo build` and the same checks of what
+it built (`stol --version` ends in the commit, `stol check` passes the
+dev example):
+
+| asset | built on |
+|---|---|
+| `stol-<tag>-x86_64-pc-windows-msvc.zip` | GitHub's `windows-2025` |
+
+It holds one file, `stol.exe`. Each asset is the target's program alone
+in the archive its system opens with nothing installed: a tar.gz on
+Linux and macOS, a zip on Windows. Every step runs in `bash`, Git's on
+Windows; the zip is written by Windows' own `tar` (libarchive's, in
+`System32`), as Git's `tar` writes no zip. `SHA256SUMS` is written as
+before, by `sha256sum` on Linux, over every asset: its Windows line is
+`<sha-256>  stol-<tag>-x86_64-pc-windows-msvc.zip`, like the others.
+
+**Fetching it on Windows**, in Git Bash, as above with the Windows name:
+
+```sh
+gh release download <tag> --repo hopecurrent/stol --pattern 'stol-<tag>-x86_64-pc-windows-msvc.zip' --pattern SHA256SUMS --dir stol-release
+(cd stol-release && sha256sum --check --ignore-missing SHA256SUMS && unzip stol-*.zip && ./stol.exe --version)
+```
+
+stol runs a command's line with `sh` from the `PATH` on every system
+(decision 0054, point 4): on Windows a stol that runs a line needs an
+`sh`, Git's being the expected one.
+
+**The check.** `.github/workflows/check.yml` runs `./check` on
+`ubuntu-latest`, `windows-latest` and `macos-latest`, a matrix over the
+system. Linux runs every part. Windows runs the parts whose answer
+depends on the system, `./check clippy doc test`: formatting and the
+WebAssembly builds are the same on every system and run once. macOS runs
+`./check test` alone: it compiles what Linux compiles, so clippy and the
+documents say there what they say on Linux, and only how the code runs
+differs. Its runner's minutes count ten times Linux's on a private
+repository; it is one entry of the matrix, removed by deleting it. The coverage floor is held on
+each system over the code compiled there, since the files a system alone
+compiles (`crates/server/src/system`) are measured only on it. The status
+`main` requires is still named `check`: one job that passes only when
+every system passed.
+
+**Not proven until it runs on GitHub.** The Windows build, its checks
+and the zip were run on a Windows 11 desk with the workflow's commands;
+the runners, the release job reading the zip, and the check on
+`windows-latest` were not. The tests compile on Windows since plan item
+39.2. On the Windows 11 desk, 2026-12-17, after the third review of
+section 39, every test target of `stol-host` and `stol-server` passed but
+two: ten tests of `deploy.rs`, which need `jq` and fail without it
+(finding 164), and the journal's own tests, which build a journal by its
+fields and do not compile until they name the two the third review added
+(the journal's lock, and whether its file was shortened). The journal's
+file is not locked since decision 0057, so a test that reads it while a
+journal has it open passes. The coverage floor on Windows was not
+measured.
+Whether the check is green on `windows-latest` is known only when it runs
+there.
 
 ## After the tag
 
@@ -198,9 +268,9 @@ is still not written.
   `scripts/deploy` has made dry runs only (23.18), and checks only that
   the place serves the weave: section 29 is not built.
 - Each weave's `versions` may name the tag's commit. The design loop
-  weave pins `5d887e5` (`0da0923` on `main` since history was rewritten on
+  weave pins `5d887e5` (`4f8fcd8` on `main` since history was rewritten on
   2026-12-12), a commit before the documents pull request;
-  `weave-template`, `weave-code` and `weave-breakdown` pin `cd56549` (`c7c0c98` on `main` now),
+  `weave-template`, `weave-code` and `weave-breakdown` pin `cd56549` (`5ce06b9` on `main` now),
   before weavecode 0.1, and their weaves say `"weavecode": 1`, which the
   candidate refuses.
 - `hopecurrent/infra` reads stol's adapter files at the tag, not at
@@ -210,7 +280,7 @@ is still not written.
 
 `spec/` is pinned at `e5c4b11`. These of its rules name a release or a
 repository that ships, read from `spec/WORKING.md` and `spec/README.md`
-on 2026-12-11 and held against `main` at `1de258b`. Whether each binds
+on 2026-12-11 and held against `main` at `5bc3857`. Whether each binds
 stol, which is installed on no device, is the owner's to say; none is
 made up here.
 
@@ -229,7 +299,7 @@ The last three matter only if something is built for a release; the
 candidate builds nothing. The first three are small and hold whatever is
 shipped; the candidate does not wait for them.
 
-## Where stol stands, read on 2026-12-11 at `1de258b`
+## Where stol stands, read on 2026-12-11 at `5bc3857`
 
 - **Never released.** No tag, no GitHub release, no published image or
   binary. `Cargo.toml` says `0.1.0` and `publish = false`.
@@ -298,5 +368,5 @@ added the owner's word; the session that built 28.8 wrote what section
 28 changed for a host, now in the candidate's notes. The session that
 wrote decision 0040 rewrote it for the candidate: the owner's later
 words, the order, what is settled and what is left, the two commands,
-and the counts read again at `1de258b`. What it held before is in the
+and the counts read again at `5bc3857`. What it held before is in the
 history of this file.

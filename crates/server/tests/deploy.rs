@@ -9,12 +9,21 @@
 //! Nothing is deployed. `fly`, `wrangler` and `curl` are stand-ins,
 //! small sh scripts first on the script's `PATH`: each writes its name and
 //! its arguments to a log and answers what the test hands it in a variable.
-//! So the tests count and check every command the script runs, and need no
-//! account, no network and no Docker. `jq` and the SHA-256 tool are the
-//! machine's own.
+//! The script is run by `sh`, and `sh` finds each by its name on every
+//! system, so each is a program made with `program::program`. So the tests
+//! count and check every command the script runs, and need no account, no
+//! network and no Docker.
+//!
+//! `jq` and the SHA-256 tool are the machine's own. The script cannot run
+//! without `jq` (its `needs` line), so a test of a run that reaches `jq`
+//! fails on a machine without it, saying so: it is never passed unrun.
+//! `scripts/setup` installs `jq` on macOS and Linux, and `scripts/setup
+//! --check` names it when it is missing; GitHub's runners have it.
+
+#[path = "support/program.rs"]
+mod program;
 
 use std::error::Error;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -53,27 +62,50 @@ printf '%s' "$FAKE_HEALTH""#,
     ),
 ];
 
+/// The folders of the system's own tools, as `sh` names them, which the
+/// script's `PATH` holds after the stand-ins: `grep`, `cut`, the SHA-256
+/// tool and the rest a `sh` script uses, and no `fly`, `wrangler` or `jq`
+/// a person installed. On Windows, Git's `sh` reads `/usr/bin` and `/bin`
+/// as its own folder of tools, and a `/sbin` it does not have as nothing.
+const SYSTEM: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+
 /// A folder in the temporary directory, removed when dropped: `bin/` with
-/// the stand-ins and `jq`, the log they write, and any weave directory a
-/// test makes.
+/// the stand-ins, and `jq` for a place made with [`Place::new`], the log
+/// they write, and any weave directory a test makes.
 struct Place(PathBuf);
 
 impl Place {
+    /// A place whose `bin/` holds the stand-ins and the machine's own
+    /// `jq`: what a run that reaches `jq` needs.
     fn new(test: &str) -> Result<Self, Box<dyn Error>> {
+        let place = Self::stand_ins(test)?;
+        // The machine's own `jq`, on the script's `PATH` beside the
+        // stand-ins: a program that runs it with what it is handed.
+        let jq = found("jq").ok_or(
+            "jq, which scripts/deploy runs, is not on this machine's PATH, so this test of \
+             scripts/deploy cannot run here: scripts/setup installs it on macOS and Linux, and \
+             scripts/setup --check names what is missing",
+        )?;
+        program::program(
+            place.0.join("bin/jq"),
+            &format!("exec {} \"$@\"", program::word(jq)),
+        )?;
+        Ok(place)
+    }
+
+    /// A place whose `bin/` holds the stand-ins alone: for a run that ends
+    /// before the script asks for `jq`.
+    fn stand_ins(test: &str) -> Result<Self, Box<dyn Error>> {
         let root = std::env::temp_dir().join(format!("stol-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let bin = root.join("bin");
         std::fs::create_dir_all(&bin)?;
         for (name, answer) in FAKES {
             let script = format!(
-                "#!/bin/sh\n{{ printf '%s\\037' {name} \"$@\"; printf '\\036'; }} >> \"$FAKE_LOG\"\n{answer}\n"
+                "{{ printf '%s\\037' {name} \"$@\"; printf '\\036'; }} >> \"$FAKE_LOG\"\n{answer}"
             );
-            let path = bin.join(name);
-            std::fs::write(&path, script)?;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+            program::program(bin.join(name), &script)?;
         }
-        let jq = which("jq").ok_or("jq is not on this machine: scripts/setup installs it")?;
-        std::os::unix::fs::symlink(jq, bin.join("jq"))?;
         Ok(Self(root))
     }
 
@@ -88,16 +120,15 @@ impl Place {
     }
 
     /// Runs `scripts/deploy` with `arguments`, the stand-ins first on its
-    /// `PATH`, and only the variables in `env` set besides `PATH`, `HOME`
-    /// and the log's.
+    /// `PATH` and the [`SYSTEM`] folders after them, and only the variables
+    /// in `env` set besides `PATH`, `HOME` and the log's.
     fn deploy(&self, arguments: &[&str], env: &[(&str, &str)]) -> Result<Ran, Box<dyn Error>> {
         let script = repo().join("scripts/deploy");
         let log = self.0.join("log");
         let _ = std::fs::remove_file(&log);
-        let path = format!(
-            "{}:/usr/bin:/bin:/usr/sbin:/sbin",
-            self.0.join("bin").display()
-        );
+        let path = std::env::join_paths(
+            std::iter::once(self.0.join("bin")).chain(SYSTEM.iter().map(PathBuf::from)),
+        )?;
         let output = Command::new("sh")
             .arg(script)
             .args(arguments)
@@ -170,12 +201,15 @@ fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn which(tool: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|path| {
-        std::env::split_paths(&path)
-            .map(|dir| dir.join(tool))
-            .find(|candidate| candidate.is_file())
-    })
+/// The program `tool`, as `sh` finds it by its name on this machine's
+/// `PATH`, which is how the script finds it: its path, as `sh` writes it.
+fn found(tool: &str) -> Option<String> {
+    let output = Command::new("sh")
+        .args(["-c", r#"command -v "$1""#, "sh", tool])
+        .output()
+        .ok()?;
+    let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && !path.is_empty()).then_some(path)
 }
 
 fn sha256_of(path: &Path) -> Result<String, Box<dyn Error>> {
@@ -198,8 +232,13 @@ impl Place {
     /// A Worker's directory, `worker`: a `wrangler.jsonc`, and a
     /// `threading.json` naming `weave`, written as `w.stol.json`.
     fn worker(&self, weave: &str) -> Result<PathBuf, Box<dyn Error>> {
+        self.worker_in("worker", weave)
+    }
+
+    /// [`Place::worker`], in the directory `name`.
+    fn worker_in(&self, name: &str, weave: &str) -> Result<PathBuf, Box<dyn Error>> {
         self.dir(
-            "worker",
+            name,
             &[
                 ("wrangler.jsonc", "{}"),
                 ("threading.json", r#"{ "weave": "w.stol.json" }"#),
@@ -463,7 +502,7 @@ fn deploy_dry_run_prints_what_it_would_run_and_runs_nothing() -> TestResult {
 /// one that holds neither is refused.
 #[test]
 fn deploy_is_told_the_place_by_the_directory_or_refuses_to_guess() -> TestResult {
-    let place = Place::new("deploy-which")?;
+    let place = Place::stand_ins("deploy-which")?;
     let both = place.dir("both", &[("fly.toml", ""), ("wrangler.jsonc", "{}")])?;
     let both = place.deploy(&[&both.to_string_lossy()], &fly_env(""))?;
     assert_eq!(both.code(), Some(1));
@@ -500,7 +539,8 @@ fn deploy_is_told_the_place_by_the_directory_or_refuses_to_guess() -> TestResult
 fn deploy_cloudflare_hands_the_weave_and_endpoint_and_asks_health() -> TestResult {
     let place = Place::new("deploy-cloudflare")?;
     let worker = place.worker(REQUESTS_ONLY)?;
-    let config = worker.join("wrangler.jsonc").to_string_lossy().into_owned();
+    // The script names the file as it is handed the directory, with `/`.
+    let config = format!("{}/wrangler.jsonc", worker.display());
     let weave = worker.join("w.stol.json");
     let want = sha256_of(&weave)?;
     let served = health(&want);
@@ -540,6 +580,29 @@ fn deploy_cloudflare_hands_the_weave_and_endpoint_and_asks_health() -> TestResul
         Some("https://stol-issues.example.test/health")
     );
     ran.no_token_in_arguments();
+    Ok(())
+}
+
+/// Plan item 23.18; decision 0029, point 3. The SHA-256 the script asks
+/// health for is the weave's, whatever its path holds: GNU `sha256sum`,
+/// handed a name that holds a `\`, as every path on Windows does, writes a
+/// `\` before the hash. The directory here is named with one: a folder of
+/// that name on Unix, two folders on Windows.
+#[test]
+fn deploy_asks_for_the_weaves_sha256_when_its_path_holds_a_backslash() -> TestResult {
+    let place = Place::new("deploy-backslash")?;
+    let worker = place.worker_in(r"back\slash", REQUESTS_ONLY)?;
+    let want = sha256_of(&worker.join("w.stol.json"))?;
+    let ran = place.deploy(
+        &[&worker.to_string_lossy(), "cloudflare"],
+        &cloudflare_env(&health(&want)),
+    )?;
+    assert_eq!(ran.code(), Some(0), "{}", ran.stderr());
+    assert!(
+        ran.stdout().contains(&format!("serves the weave {want}")),
+        "{}",
+        ran.stdout()
+    );
     Ok(())
 }
 
@@ -603,5 +666,93 @@ fn stol_worker_requests_deploy_refuses_a_weave_with_commands_for_cloudflare() ->
         assert!(ran.calls.is_empty(), "{:?}", ran.calls);
         assert!(ran.stdout().is_empty(), "{}", ran.stdout());
     }
+    Ok(())
+}
+
+impl Place {
+    /// Make the place's `jq` one that ends each line it writes with a
+    /// carriage return, as a jq built for Windows does: the machine's own,
+    /// each line of its answer written again by `sh`'s own `printf`, ended
+    /// `\r\n`, and its exit status kept.
+    fn jq_ending_lines_as_on_windows(&self) -> Result<(), Box<dyn Error>> {
+        let jq = found("jq").ok_or("jq is not on this machine's PATH")?;
+        program::program(
+            self.0.join("bin/jq"),
+            &format!(
+                r#"said=$({jq} "$@") || exit
+[ -z "$said" ] || printf '%s\n' "$said" | while IFS= read -r line; do printf '%s\r\n' "$line"; done"#,
+                jq = program::word(jq)
+            ),
+        )?;
+        Ok(())
+    }
+}
+
+/// `env` with the variable `held` set to `secrets` in place of its own.
+fn with_secrets<'a>(
+    mut env: Vec<(&'a str, &'a str)>,
+    held: &'a str,
+    secrets: &'a str,
+) -> Vec<(&'a str, &'a str)> {
+    env.retain(|(name, _)| *name != held);
+    env.push((held, secrets));
+    env
+}
+
+/// Plan item 23.18; decision 0029, point 3. A `jq` that ends each line it
+/// writes with a carriage return, as a jq built for Windows does, is read
+/// as any other: the weave a threading names, the variables it reads, the
+/// secrets a place holds and the SHA-256 its health serves are each found,
+/// and the deploys to Fly.io and to Cloudflare end 0. The threading reads
+/// two variables and each place holds two secrets, so no name is only an
+/// answer's last line, whose line ending Git's `sh` drops on Windows.
+#[test]
+fn deploy_reads_a_jq_that_ends_its_lines_as_on_windows() -> TestResult {
+    let place = Place::new("deploy-jq-windows")?;
+    place.jq_ending_lines_as_on_windows()?;
+    let app = place.dir(
+        "app",
+        &[
+            ("fly.toml", "[http_service]
+  internal_port = 8080
+"),
+            ("w.stol.json", REQUESTS_ONLY),
+            (
+                "threading.fly.json",
+                r#"{ "weave": "w.stol.json", "token": { "env": "STOL_TOKEN" }, "variables": ["ANOTHER"] }"#,
+            ),
+        ],
+    )?;
+    let want = sha256_of(&app.join("w.stol.json"))?;
+    let served = health(&want);
+    let fly = place.deploy(
+        &[&app.to_string_lossy(), "fly"],
+        &with_secrets(
+            fly_env(&served),
+            "FAKE_FLY_SECRETS",
+            r#"[{"Name":"STOL_TOKEN","Digest":"d"},{"Name":"ANOTHER","Digest":"e"}]"#,
+        ),
+    )?;
+    assert_eq!(fly.code(), Some(0), "{}", fly.stderr());
+    assert!(fly.stdout().contains(&format!("serves the weave {want}")));
+    assert_eq!(fly.of("fly").len(), 2, "{:?}", fly.calls);
+
+    let worker = place.worker(REQUESTS_ONLY)?;
+    let want = sha256_of(&worker.join("w.stol.json"))?;
+    let served = health(&want);
+    let cloudflare = place.deploy(
+        &[&worker.to_string_lossy(), "cloudflare"],
+        &with_secrets(
+            cloudflare_env(&served),
+            "FAKE_WRANGLER_SECRETS",
+            r#"[{"name":"STOL_TOKEN","type":"secret_text"},{"name":"ANOTHER","type":"secret_text"}]"#,
+        ),
+    )?;
+    assert_eq!(cloudflare.code(), Some(0), "{}", cloudflare.stderr());
+    assert!(
+        cloudflare
+            .stdout()
+            .contains(&format!("serves the weave {want}"))
+    );
     Ok(())
 }
