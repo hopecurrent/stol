@@ -1284,6 +1284,92 @@ and then it runs on Windows. Plan dated 2026-12-17.
   `sh`; a release carries `x86_64-pc-windows-msvc` (decision 0054, point 8). Blocked by 39.2.
   Size S.
 
+## 40. A state asks a model (sixteen items)
+
+Decision 0058, to be confirmed by the owner, after decision 0056. The owner, 2026-12-18, of the
+order of work: "the built-in call for asking a model first". Plan dated 2026-12-18.
+
+The owner's rules for how this is cut, the same day: an item is about ten minutes and one
+commit; the code and its tests are in the same commit, and each commit builds and passes
+`./check` by itself; many run at once; the shared contract lands first, alone; no item cuts
+the scope of the decision.
+
+**40.1 is the contract** and lands first: the types every other item names, the builder the
+engine's tests write a weave with, and the requirement ids. After it, four items share no
+file and run at once: 40.2, 40.3, 40.5 and 40.6. 40.4 and 40.12 follow 40.2; 40.7 waits for
+40.3, 40.5 and 40.6; 40.11 for 40.3 and 40.6. 40.9 and 40.10 both change `stol check`: one
+after the other.
+
+- [ ] **40.1** — The contract. `specs/stol.md` says `STOL-ask`, `STOL-ask-ends`,
+  `STOL-reaches` and `STOL-ask-stand-in`. The engine has `Ask` (the state, the model's name,
+  `prompt` with `system` or `messages`, `into`, `usage`), a weave's builder writes one on a
+  state, a built stol lists its asks beside its commands, and a step says each ask to make,
+  `Asked`, in a list that stays empty. `stol-host` has `ask::Model` (what a threading binds),
+  `ask::Request` (what a place sends), `ask::Answer` (what came back, or that nothing did) and
+  `ask::Failed`, the six words. No behaviour. Brief: `design/work/40.1-the-contract-of-ask.md`.
+  Size XS.
+- [ ] **40.2** — The engine reads `ask` on a state: its object, its keys, and each fault of
+  decision 0058, points 2, 3 and 6, placed at the key; `rests` beside `ask` is
+  `rests-beside-call`. Brief: `design/work/40.2-the-engine-reads-ask.md`. Blocked by 40.1.
+  Size XS.
+- [ ] **40.3** — The engine steps an ask: a record that enters its state is said in `Asked`
+  under a number, as a command is; an ending that completed lays its patch over the record;
+  one that failed hands what it says to the ways out for one try, as `query`. No IO. Brief:
+  `design/work/40.3-the-engine-steps-an-ask.md`. Blocked by 40.1. Size XS.
+- [ ] **40.4** — The engine reads `reaches` at a weave's top, with one key, `models`; any other
+  key is refused; an `ask` of a name it does not list is `ask-not-reached`, placed at the ask.
+  Blocked by 40.2. Size XS.
+- [ ] **40.5** — A threading's `models`: each name with `url` and `model` (a string or
+  `{ "env": "NAME" }`), `key` (only a variable), `limit` (a command's when left out); any other
+  key refused, and a key's variable that is not set stops the start. In
+  `crates/host/src/threading.rs`. Blocked by 40.1. Size XS.
+- [ ] **40.6** — What the host makes of an ask, with no IO: the request's body and headers
+  from a model and a record, or `unasked`; and how an answer ends, completed with its patch or
+  failed with one of the six words, `status` and `wait`, by the table of decision 0058. In
+  `crates/host/src/ask.rs`. Blocked by 40.1. Size XS.
+- [ ] **40.7** — The host hands out each request to make, as it hands out each command to
+  start, and is told what came back, which it hands the engine as an ending; the events
+  `started` and `ended`, the log as for a command; a host started again ends an ask that was
+  waiting as `unanswered` (decision 0053). Blocked by 40.3, 40.5 and 40.6. Size XS.
+- [ ] **40.8** — The laptop sends the request: one `POST`, no redirect followed, at most the
+  model's limit, the reply read to 1 MiB, `Retry-After` read; with or without an `image`. The
+  contract every place passes gains cases for an ask, against an address the test serves; the
+  Worker skips them, as it skips the cases that need a command, until 40.14. Blocked by 40.7.
+  Size S.
+- [ ] **40.9** — A stol does not start with a model its weave reaches and its threading does
+  not bind, and `stol check --host` says so first, in the same words. Blocked by 40.4 and
+  40.5. Size XS.
+- [ ] **40.10** — `stol check` prints what a weave reaches; with `--host`, each model's
+  address, or `$NAME` when a variable holds it, and its key's variable by name. `--json` says
+  the same as data. Blocked by 40.9. Size XS.
+- [ ] **40.11** — `stol test` stands in for an ask: an answer under the model's name with
+  `reply` and `usage`, or `ended`, `status` and `wait`, read through 40.6's reading of an
+  answer; the keys of a command's answer refused for an ask, and the other way round; an ask
+  with no answer left ends `unanswered` and the case says so. `schema/case.schema.json` takes
+  it. Blocked by 40.3 and 40.6. Size XS.
+- [ ] **40.12** — `stol graph` draws a state that asks with `ask <model>` under its name, as
+  it draws a command's verb and line, in each format. Blocked by 40.2. Size XXS.
+- [ ] **40.13** — `schema/weavecode.schema.json` takes `ask` and `reaches`, and
+  `schema/threading.schema.json` takes `models`, with fixtures the readers read the same way.
+  Blocked by 40.4 and 40.5. Size XS.
+- [ ] **40.14** — A Worker sends the request with its own `fetch` and runs the contract's
+  cases for an ask; a weave whose only calls are asks starts on a Worker. Blocked by 40.8.
+  Size XS.
+- [ ] **40.15** — The guides: a section "Asking a model" in `guides/weavecode.md` (the call,
+  how it ends, `reaches`, a case's stand-in), and `models` in `guides/running-a-stol.md`.
+  Blocked by 40.8, 40.10 and 40.11. Size XS.
+- [ ] **40.16** — An example, `examples/draft/`: the weave of decision 0058, a threading for a
+  service on the person's own device and one with a key, and cases for each way an ask ends.
+  `./check` runs `stol check`, `stol graph` and `stol test` on it, as on every example.
+  Blocked by 40.11, 40.13 and 40.15. Size XS.
+
+**Not in these items.** A prompt written in the weave; the service's other settings; a reply
+that streams; a model's tools; services that are not OpenAI-compatible; waiting as long as
+`Retry-After` says; `send`, `takes`, `gives` and the rest of `reaches` (decision 0056); `stol
+lsp` and `stol dash` saying more of an ask than they say of a command. **Not in this
+repository.** The first weave that asks a model drops its `curl` script for `ask`, in a change
+of its own, once its pin is past 40.8.
+
 ## Dependency graph
 
 ```
@@ -1352,6 +1438,13 @@ and then it runs on Windows. Plan dated 2026-12-17.
 
 37.2 → 37.3 → 37.4 → 37.5 → 37.9      37.1 (anytime)
 37.3 → 37.6, 37.7, 37.8
+
+39.1 → 39.2 → 39.3
+
+40.1 → 40.2, 40.3, 40.5, 40.6 (at once)
+40.2 → 40.4, 40.12          40.3, 40.5, 40.6 → 40.7 → 40.8 → 40.14
+40.4, 40.5 → 40.9 → 40.10   40.3, 40.6 → 40.11      40.4, 40.5 → 40.13
+40.8, 40.10, 40.11 → 40.15  40.11, 40.13, 40.15 → 40.16
 ```
 
 **Parallel lanes.** §2 and §3 share no files: two workers can run them at once.
