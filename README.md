@@ -5,12 +5,12 @@ A weave is a file of data, not code: the states a record may be in, the
 ways out of each, and the one command a state may run. A record is any
 JSON object, posted over HTTP.
 
-Use it where work goes through stages with rules, and no stage may be
-skipped: a record reaches a state only by a way out the weave writes, and
-every move is kept in the record's log. The same weave runs on a laptop,
-in a container or on Fly.io. A Cloudflare Worker is like a web page: it
-runs no command, so it runs a weave with none, and refuses one with a
-command before it starts.
+Use it where work goes through stages with rules, and may skip no stage: a
+record reaches a state only by a way out the weave writes, and the
+record's log keeps every move. The same weave runs on a laptop, in a
+container, or on Fly.io. A Cloudflare Worker is like a web page: it runs
+no command, so it runs a weave with none, and refuses one with a command
+before it starts.
 
 stol is the project: the stol, the hosts that run it, and the tools that
 check and draw a weave.
@@ -104,17 +104,17 @@ command's reasons included.
 | command | what it does |
 |---|---|
 | `stol <weave>` | serves a weave on `127.0.0.1:3000` |
-| `stol --host <threading>` | serves a weave as its threading says: the port, where records are kept, what each command is |
+| `stol --host <threading>` | serves a weave as its threading says: the port, where it keeps records, what each command is |
 | `stol check <weave>` | prints every fault in a weave, and starts nothing |
-| `stol graph <weave>` | draws a weave, as Mermaid, DOT or SVG |
+| `stol graph <weave>` | draws a weave, as Mermaid, DOT, or SVG |
 | `stol test <cases>…` | runs a weave's cases with no command run and no wait, and says each record's trace and the ways out no case took |
 | `stol lsp` | a language server for weaves, for an editor |
-| `stol dash <threading>…` | one page that shows each stol, the records it holds, and, with `--events`, what happened, from a file or ClickHouse |
+| `stol dash <threading>…` | one page that shows each stol, the records it holds, and, with `--events` naming a file or ClickHouse, what happened |
 
 `stol --help` says every flag.
 
 A stol says what happens as six events, CloudEvents, to the adapters its
-threading lists: a record posted, refused, moved or gone, a command
+threading lists: a record posted, refused, moved or gone, and a command
 started or ended. A weave may say more: a way out's `say` says a name of
 the weave's own when a record takes it, defined once under `says` at its
 top ([adapters](adapters/README.md)).
