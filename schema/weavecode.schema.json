@@ -33,6 +33,60 @@
                 "any"
             ]
         },
+        "Ask": {
+            "type": "object",
+            "description": "The state's call to a model the threading binds. What is asked is read from the record's fields: `prompt` or `messages`, never both, and `system` only beside `prompt`. The reply's text is set to `into`, and its `usage` to `usage`.",
+            "additionalProperties": false,
+            "properties": {
+                "into": {
+                    "description": "The field the reply's text is set to.",
+                    "$ref": "#/$defs/FieldName"
+                },
+                "messages": {
+                    "description": "The field holding the list of messages, each an object with `role` and `content`, sent as it is.",
+                    "$ref": "#/$defs/FieldName"
+                },
+                "model": {
+                    "type": "string",
+                    "description": "The name the threading binds the model to, listed under `reaches.models`.",
+                    "minLength": 1
+                },
+                "prompt": {
+                    "description": "The field holding the user's message, a string.",
+                    "$ref": "#/$defs/FieldName"
+                },
+                "system": {
+                    "description": "The field holding the system message, a string, sent before the prompt.",
+                    "$ref": "#/$defs/FieldName"
+                },
+                "usage": {
+                    "description": "The field the reply's `usage` is set to, as the service wrote it.",
+                    "$ref": "#/$defs/FieldName"
+                }
+            },
+            "required": [
+                "model",
+                "into"
+            ],
+            "oneOf": [
+                {
+                    "required": [
+                        "prompt"
+                    ]
+                },
+                {
+                    "required": [
+                        "messages"
+                    ]
+                }
+            ],
+            "not": {
+                "required": [
+                    "system",
+                    "messages"
+                ]
+            }
+        },
         "Compare": {
             "description": "A comparison takes a field's name, then a value.",
             "anyOf": [
@@ -121,7 +175,7 @@
             "additionalProperties": false,
             "properties": {
                 "completed": {
-                    "description": "The state the record goes to when the command ended with status 0.",
+                    "description": "The state the record goes to when the call completed: the command ended with status 0, or the ask was answered.",
                     "$ref": "#/$defs/Name"
                 },
                 "say": {
@@ -170,7 +224,7 @@
             "additionalProperties": false,
             "properties": {
                 "failed": {
-                    "description": "The state the record goes to when the command ended with any other status, a timeout included.",
+                    "description": "The state the record goes to when the call failed: the command ended with any other status, a timeout included, or the ask ended with one of the nine words, read as `{ \"query\": \"ended\" }`.",
                     "$ref": "#/$defs/Name"
                 },
                 "say": {
@@ -198,6 +252,11 @@
             "required": [
                 "field"
             ]
+        },
+        "FieldName": {
+            "type": "string",
+            "description": "A field of the record: any string but the empty one.",
+            "minLength": 1
         },
         "Go": {
             "type": "object",
@@ -299,7 +358,7 @@
         },
         "Query": {
             "type": "object",
-            "description": "What a `query` brought back.",
+            "description": "What a `query` brought back, or how an `ask` failed: `ended`, `status` and `wait`.",
             "additionalProperties": false,
             "properties": {
                 "query": {
@@ -381,9 +440,13 @@
         },
         "State": {
             "type": "object",
-            "description": "One state: at most one command, under its verb, and its ways out, a list under `move`, top rung first.",
+            "description": "One state: at most one call, a command under its verb or an `ask`, and its ways out, a list under `move`, top rung first.",
             "additionalProperties": false,
             "properties": {
+                "ask": {
+                    "description": "The state's call to a model, in place of a command.",
+                    "$ref": "#/$defs/Ask"
+                },
                 "move": {
                     "type": "array",
                     "description": "The ways out of the state, tried in the order written: the first open one is taken.",
@@ -396,7 +459,7 @@
                     "$ref": "#/$defs/Line"
                 },
                 "rests": {
-                    "description": "That a record held in the state has come to rest there, and which kind of rest it is. Not beside a command.",
+                    "description": "That a record held in the state has come to rest there, and which kind of rest it is. Not beside a call.",
                     "$ref": "#/$defs/Rests"
                 },
                 "run": {
@@ -410,6 +473,16 @@
                 "why": {
                     "description": "What the state is for, in one sentence.",
                     "$ref": "#/$defs/Why"
+                }
+            },
+            "dependentSchemas": {
+                "ask": {
+                    "description": "A state has one call: an `ask` or a command, not both.",
+                    "properties": {
+                        "query": false,
+                        "run": false,
+                        "take": false
+                    }
                 }
             }
         },
@@ -444,6 +517,20 @@
         "$schema": {
             "type": "string",
             "description": "Where an editor finds this file's JSON Schema."
+        },
+        "reaches": {
+            "type": "object",
+            "description": "What the weave reaches. One key, `models`: the names of the models its states ask, each bound by the threading.",
+            "additionalProperties": false,
+            "properties": {
+                "models": {
+                    "type": "array",
+                    "description": "The names of the models the weave asks; a state that asks a model not listed here is a fault.",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
         },
         "says": {
             "type": "object",

@@ -17,6 +17,89 @@
             ]
         },
         "Answer": {
+            "description": "How one call ends: of a command, with any of `set`, `post`, `stderr` and `exit`; of an ask, with `reply`, `ended` or `recorded`.",
+            "anyOf": [
+                {
+                    "$ref": "#/$defs/Command"
+                },
+                {
+                    "$ref": "#/$defs/Replied"
+                },
+                {
+                    "$ref": "#/$defs/Ended"
+                },
+                {
+                    "$ref": "#/$defs/Recorded"
+                }
+            ]
+        },
+        "Replied": {
+            "type": "object",
+            "description": "An ask that completed.",
+            "additionalProperties": false,
+            "properties": {
+                "reply": {
+                    "type": "string",
+                    "description": "The reply's text, set to the ask's `into`."
+                },
+                "usage": {
+                    "description": "The reply's `usage`, set to the ask's `usage`."
+                }
+            },
+            "required": [
+                "reply"
+            ]
+        },
+        "Ended": {
+            "type": "object",
+            "description": "An ask that failed, and how.",
+            "additionalProperties": false,
+            "properties": {
+                "ended": {
+                    "description": "How the ask failed, one of the nine words the ways out read as `{ \"query\": \"ended\" }`.",
+                    "enum": [
+                        "refused",
+                        "limited",
+                        "spent",
+                        "cut",
+                        "empty",
+                        "timeout",
+                        "malformed",
+                        "unanswered",
+                        "unasked"
+                    ]
+                },
+                "status": {
+                    "type": "integer",
+                    "description": "The answer's status, when one came.",
+                    "minimum": 0,
+                    "maximum": 65535
+                },
+                "wait": {
+                    "type": "integer",
+                    "description": "How many seconds the service said to wait.",
+                    "minimum": 0
+                }
+            },
+            "required": [
+                "ended"
+            ]
+        },
+        "Recorded": {
+            "type": "object",
+            "description": "An ask that ends as a recorded reply does, read as stol reads an answer.",
+            "additionalProperties": false,
+            "properties": {
+                "recorded": {
+                    "type": "string",
+                    "description": "The recorded reply's file, from the case's folder."
+                }
+            },
+            "required": [
+                "recorded"
+            ]
+        },
+        "Command": {
             "type": "object",
             "description": "How one call of a command ends. Every key may be left out.",
             "additionalProperties": false,
@@ -101,7 +184,7 @@
         },
         "answers": {
             "type": "object",
-            "description": "For each command, and each record's `id`, how each call of it ends, in order.",
+            "description": "For each command, and each model by the name the weave asks, and each record's `id`, how each call of it ends, in order.",
             "additionalProperties": {
                 "type": "object",
                 "additionalProperties": {

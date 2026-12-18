@@ -1,0 +1,8 @@
+{
+  "weave": "draft.stol.json",
+  "models": {
+    "writer": {
+      "url": "http://localhost:11434/v1/chat/completions"
+    }
+  }
+}

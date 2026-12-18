@@ -1,0 +1,8 @@
+{
+  "weave": "draft.stol.json",
+  "models": {
+    "writer": {
+      "model": "llama3.2"
+    }
+  }
+}

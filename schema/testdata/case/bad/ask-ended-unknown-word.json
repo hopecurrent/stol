@@ -1,0 +1,27 @@
+{
+  "weave": "../../weave/ok/ask.json",
+  "why": "A bad answer for an ask.",
+  "post": [
+    {
+      "id": "i1",
+      "idea": "x"
+    }
+  ],
+  "answers": {
+    "writer": {
+      "i1": [
+        {
+          "ended": "busy"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "i1": {
+      "trace": [
+        "drafting",
+        "drafted"
+      ]
+    }
+  }
+}

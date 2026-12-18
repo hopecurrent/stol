@@ -1,0 +1,83 @@
+{
+  "weave": "../../weave/ok/ask.json",
+  "why": "Each answer an ask may have: a reply, an ending, and a recorded reply.",
+  "post": [
+    {
+      "id": "i1",
+      "idea": "a lamp that dims itself",
+      "brief": "Draft it in three lines.",
+      "chat": [
+        {
+          "role": "user",
+          "content": "Edit it."
+        }
+      ]
+    },
+    {
+      "id": "i2",
+      "idea": "a kettle that waits",
+      "brief": "Draft it.",
+      "chat": [
+        {
+          "role": "user",
+          "content": "Edit it."
+        }
+      ]
+    }
+  ],
+  "answers": {
+    "writer": {
+      "i1": [
+        {
+          "ended": "limited",
+          "status": 429,
+          "wait": 20
+        },
+        {
+          "reply": "A lamp that learns your evenings.",
+          "usage": {
+            "total_tokens": 41
+          }
+        }
+      ],
+      "i2": [
+        {
+          "ended": "refused",
+          "status": 400
+        }
+      ]
+    },
+    "editor": {
+      "i1": [
+        {
+          "recorded": "../../../../crates/host/tests/recorded/ollama/2026-12-18-answer.json"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "i1": {
+      "trace": [
+        "drafting",
+        "waiting",
+        "drafting",
+        "editing",
+        "drafted"
+      ],
+      "record": {
+        "draft": "A lamp that learns your evenings.",
+        "spent": {
+          "total_tokens": 41
+        }
+      },
+      "rests": "finished"
+    },
+    "i2": {
+      "trace": [
+        "drafting",
+        "sent-back"
+      ],
+      "rests": "returned"
+    }
+  }
+}
