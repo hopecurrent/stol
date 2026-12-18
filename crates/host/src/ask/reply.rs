@@ -47,10 +47,6 @@ pub(crate) struct Reply {
 
 /// Reads the body of an answer of 200 to 299, with its headers, by the rows
 /// of decision 0059's table for a 2xx, the first that fits deciding.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "plan item 40.10 puts the ending together")
-)]
 pub(crate) fn read(headers: &[(String, String)], body: &[u8]) -> Reply {
     let mut log = Map::new();
     keep_request_id(&mut log, headers);

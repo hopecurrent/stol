@@ -23,10 +23,6 @@ pub(crate) const MOST: u64 = 60 * 60;
 /// second, and one over [`MOST`] gives [`MOST`] (decision 0059, point 14).
 /// A header's name is read in any case (RFC 9110, section 5.1); of two
 /// with one name, the first.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "plan item 40.10 reads the wait of an answer")
-)]
 pub(crate) fn wait(headers: &[(String, String)], now: u64) -> Option<u64> {
     let header = |name: &str| {
         headers
