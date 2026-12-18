@@ -69,7 +69,7 @@ command the record on its standard input.
 | `query` | brings back JSON the ways out after it may read, as `{ "query": … }` |
 
 Where the host finds the command itself is the threading's business:
-[running a stol](running-a-stol.md#where-a-command-is-found).
+[running a stol](running-a-stol.md#where-the-host-finds-a-command).
 
 ## The ways out
 

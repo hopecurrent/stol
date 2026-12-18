@@ -1,4 +1,4 @@
-# The dev example: work done by an agent
+# The dev example, work done by an agent
 
 [`examples/weaves/dev.stol.json`](../examples/weaves/dev.stol.json) takes a
 piece of work, has an agent do it, and checks what came back. Its start,

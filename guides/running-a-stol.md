@@ -73,7 +73,7 @@ writes nothing more: every request that would change a record fails, and
 says so, until the stol is started again, when it reads the file as it
 is then.
 
-### Where a command is found
+### Where the host finds a command
 
 The host looks for a command first in the threading's `leaves`, then for
 the file named for it in a `leaves` folder beside the weave. The machine's
