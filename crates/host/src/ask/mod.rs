@@ -22,7 +22,7 @@ use crate::threading::{FromEnv, UrlValue};
 mod ending;
 mod reply;
 mod request;
-mod spec;
+pub(crate) mod spec;
 mod status;
 mod wait;
 
