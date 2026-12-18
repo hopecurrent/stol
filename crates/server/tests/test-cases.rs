@@ -749,3 +749,91 @@ fn stol_test_json_names_no_rests_where_none_is_written() -> TestResult {
     assert_eq!(output.status.code(), Some(0));
     Ok(())
 }
+
+/// A weave that pays once: it goes round again only when its host stopped
+/// while the payment ran, or the payment ran past its limit.
+const PAYS: &str = r#"{
+  "weavecode": 0.1,
+  "start": "paying",
+  "state": {
+    "paying": {
+      "run": "pay",
+      "move": [
+        { "completed": "paid" },
+        { "failed": "paying", "when": { "any": [
+          { "eq": [{ "query": "ended" }, "restarted"] },
+          { "eq": [{ "query": "ended" }, "timeout"] }
+        ] } },
+        { "failed": "refused" }
+      ]
+    },
+    "paid": {},
+    "refused": {}
+  }
+}
+"#;
+
+/// **`STOL-ended`** / **`STOL-test`.** A command's answer may say `ended`
+/// in place of `exit`: a payment cut off by a restart, then by its limit,
+/// is made again each time, and one that failed by itself is not.
+#[test]
+fn stol_ended_a_case_says_a_command_was_cut_off_by_a_restart() -> TestResult {
+    let case = json!({
+        "why": "A payment is made again only when a restart or its limit cut it off.",
+        "post": [{ "id": "p1" }, { "id": "p2" }],
+        "answers": { "pay": {
+            "p1": [{ "ended": "restarted" }, { "ended": "timeout" }, {}],
+            "p2": [{ "exit": 1 }]
+        } },
+        "expect": {
+            "p1": { "trace": ["paying", "paying", "paying", "paid"] },
+            "p2": { "trace": ["paying", "refused"] }
+        }
+    });
+    let both = json!({
+        "why": "An answer says one of the two.",
+        "post": [{ "id": "p1" }],
+        "answers": { "pay": { "p1": [{ "ended": "restarted", "exit": 1 }] } },
+        "expect": { "p1": { "trace": ["paying", "paid"] } }
+    });
+    let folder = Folder::named("ended")?;
+    folder.write("pays/pays.stol.json", PAYS)?;
+    folder.write("cases/pays/a.json", &case.to_string())?;
+    folder.write("both/pays/b.json", &both.to_string())?;
+    folder.write("both/pays.stol.json", PAYS)?;
+
+    let output = folder.test(&["cases"])?;
+    let printed = text(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{printed}{}",
+        text(&output.stderr)
+    );
+
+    let output = folder.test(&["both"])?;
+    let said = text(&output.stderr);
+    assert!(
+        said.contains("an answer says `ended` or `exit`, not both"),
+        "{said}"
+    );
+    assert_eq!(output.status.code(), Some(2));
+
+    // An ask's word is not a command's.
+    let limited = json!({
+        "why": "A command does not end `limited`.",
+        "post": [{ "id": "p1" }],
+        "answers": { "pay": { "p1": [{ "ended": "limited" }] } },
+        "expect": { "p1": { "trace": ["paying", "refused"] } }
+    });
+    folder.write("asks/pays/c.json", &limited.to_string())?;
+    folder.write("asks/pays.stol.json", PAYS)?;
+    let output = folder.test(&["asks"])?;
+    let printed = text(&output.stdout);
+    assert!(
+        printed.contains("says `ended` is `limited`, which only an ask says"),
+        "{printed}"
+    );
+    assert_eq!(output.status.code(), Some(1));
+    Ok(())
+}

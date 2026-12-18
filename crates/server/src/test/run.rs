@@ -31,7 +31,7 @@ use stol_host::serve::{Served, WeaveId};
 use stol_host::threading::{Adapter, AdapterTo, Heard};
 
 use super::ask;
-use super::case::{self, Answer, Case, Expect, listed};
+use super::case::{self, Answer, Case, Expect, Unexited, listed};
 
 /// How many times a case's stol is told something, a command's ending or
 /// a wake, before the case is said not to settle: a weave may go round by
@@ -385,9 +385,25 @@ impl<'a> Place<'a> {
                 &format!("`{command}` was called"),
             )
             .and_then(|answer| {
-                let keys = answer.ask_keys();
+                let mut keys = answer.ask_keys();
+                // **`STOL-ended`.** A command's answer may say `ended`, one
+                // of its own words, in place of `exit`.
+                let ended = match answer.ended.as_deref() {
+                    None => None,
+                    Some(word) => {
+                        keys.retain(|key| *key != "ended");
+                        let words: Vec<&str> = Unexited::ALL.iter().map(|un| un.word()).collect();
+                        Some(Unexited::of(word).ok_or_else(|| {
+                            format!(
+                                "the answer for `{command}` says `ended` is `{word}`, which only \
+                                 an ask says; a command's is one of {}",
+                                listed(&words)
+                            )
+                        })?)
+                    }
+                };
                 if keys.is_empty() {
-                    return Ok(answer);
+                    return Ok((answer, ended));
                 }
                 Err(format!(
                     "the answer for `{command}` writes {}, which only an answer for an ask writes",
@@ -395,7 +411,7 @@ impl<'a> Place<'a> {
                 ))
             });
         let ran = match answer {
-            Ok(answer) => {
+            Ok((answer, ended)) => {
                 for posted in answer.post.iter().flatten() {
                     self.post(posted);
                 }
@@ -403,12 +419,13 @@ impl<'a> Place<'a> {
                 if let (Some(record), Some(set)) = (printed.as_object_mut(), &answer.set) {
                     record.extend(set.clone());
                 }
-                stol_host::host::Ran {
+                let ran = stol_host::host::Ran {
                     end: End::Status(answer.exit.unwrap_or_default()),
                     stdout: printed.to_string().into_bytes(),
                     stderr: answer.stderr.clone().unwrap_or_default().into_bytes(),
                     timed_out: false,
-                }
+                };
+                unexited(ran, ended)
             }
             Err(why) => {
                 self.failures.push(why.clone());
@@ -591,4 +608,22 @@ pub(super) fn run(
         failures,
         taken,
     })
+}
+
+/// **`STOL-ended`.** `ran` as a case's answer that says `ended` has it end:
+/// with no exit and nothing printed, as a place or the host before says it
+/// (decision 0060, point 6); as it is when the answer says none.
+fn unexited(ran: stol_host::host::Ran, ended: Option<Unexited>) -> stol_host::host::Ran {
+    let (end, timed_out) = match ended {
+        None => return ran,
+        Some(Unexited::Timeout) => (End::Unwaited("it ran out of time".to_string()), true),
+        Some(Unexited::Unstarted) => (End::Unwaited("it could not be started".to_string()), false),
+        Some(Unexited::Restarted) => (End::Restarted, false),
+    };
+    stol_host::host::Ran {
+        end,
+        stdout: Vec::new(),
+        timed_out,
+        ..ran
+    }
 }

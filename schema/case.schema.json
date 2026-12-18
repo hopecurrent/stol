@@ -39,6 +39,14 @@
                 "exit": {
                     "type": "integer",
                     "description": "The status the command exits with; 0 when left out."
+                },
+                "ended": {
+                    "description": "How the command ends without an exit, in place of `exit`; its ways out read the word as `{ \"query\": \"ended\" }`.",
+                    "enum": [
+                        "timeout",
+                        "unstarted",
+                        "restarted"
+                    ]
                 }
             }
         },
