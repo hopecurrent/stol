@@ -368,6 +368,17 @@ fn stol_words_the_reader_reads_exactly_the_words() -> TestResult {
         "rests is not read"
     );
 
+    // `ask`, on a state, is a call that asks a model in place of a command
+    // (decision 0058, `STOL-ask`): read where a command is, and not yet a
+    // word `STOL-words` lists.
+    assert!(reads.remove("ask"), "ask is not listed");
+    assert!(
+        read(
+            r#"{ "weavecode": 0.1, "start": "a", "state": { "a": { "ask": { "model": "m", "prompt": "p", "into": "i" } } } }"#
+        ),
+        "ask is not read"
+    );
+
     let words: BTreeSet<String> = words().into_iter().map(str::to_string).collect();
     assert_eq!(reads, words);
     Ok(())

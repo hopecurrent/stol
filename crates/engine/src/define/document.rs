@@ -342,8 +342,8 @@ struct Body {
     /// 0048, point 5).
     rests: Option<Rests>,
     command: Option<(Verb, Line)>,
-    /// **`STOL-ask`.** The state's ask, written where a command is. It is
-    /// written and not yet read: a document that holds one is refused.
+    /// **`STOL-ask`.** The state's ask, written where a command is: a state
+    /// has one call, a command or an ask.
     ask: Option<Ask>,
     ways: Vec<WayOut>,
 }
@@ -454,7 +454,7 @@ impl<'de> DeserializeSeed<'de> for BodySeed<'_> {
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 write!(
                     f,
-                    "a state: one object, its command under `run`, `take` or `query`, its ways out a list under `move`"
+                    "a state: one object, its call under `run`, `take`, `query` or `ask`, its ways out a list under `move`"
                 )
             }
 
@@ -465,12 +465,23 @@ impl<'de> DeserializeSeed<'de> for BodySeed<'_> {
             }
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Body, A::Error> {
-                const KEYS: [&str; 6] = ["why", "rests", "run", "take", "query", "move"];
+                const KEYS: [&str; 7] = ["why", "rests", "run", "take", "query", "ask", "move"];
                 let mut why: Option<Why> = None;
                 let mut rests = None;
                 let mut ways = None;
                 let mut command: Option<(Verb, Line)> = None;
+                let mut ask: Option<Ask> = None;
                 while let Some(key) = map.next_key::<String>()? {
+                    if key == "ask" {
+                        if ask.is_some() {
+                            return Err(A::Error::duplicate_field("ask"));
+                        }
+                        if let Some((verb, _)) = command {
+                            return Err(A::Error::custom(one_call(word(verb), "ask")));
+                        }
+                        ask = Some(map.next_value_seed(AskSeed(self.0))?);
+                        continue;
+                    }
                     if key == "why" {
                         once(&mut why, "why", &mut map)?;
                         continue;
@@ -492,6 +503,9 @@ impl<'de> DeserializeSeed<'de> for BodySeed<'_> {
                         "query" => Verb::Query,
                         _ => return Err(A::Error::unknown_field(&key, &KEYS)),
                     };
+                    if ask.is_some() {
+                        return Err(A::Error::custom(one_call("ask", &key)));
+                    }
                     if let Some((first, _)) = command {
                         return Err(A::Error::custom(format!(
                             "`{}` and `{key}`: a state has at most one command, under one of `run`, `take` and `query`",
@@ -507,13 +521,127 @@ impl<'de> DeserializeSeed<'de> for BodySeed<'_> {
                     why: why.map(|why| why.0),
                     rests,
                     command,
-                    ask: None,
+                    ask,
                     ways: ways.unwrap_or_default(),
                 })
             }
         }
 
         deserializer.deserialize_any(OneState(self.0))
+    }
+}
+
+/// **`STOL-ask`.** What a state with both `first` and `then` is refused
+/// with: a state has one call (decision 0058, point 2).
+fn one_call(first: &str, then: &str) -> String {
+    format!(
+        "`{first}` and `{then}`: a state has one call, under one of `run`, `take`, `query` and `ask`; write the second on a state of its own"
+    )
+}
+
+/// **`STOL-ask`.** The keys an ask holds (decision 0058, point 3).
+const ASK_KEYS: [&str; 6] = ["model", "prompt", "messages", "system", "into", "usage"];
+
+/// **`STOL-ask`.** What an ask whose `key` is empty is refused with: what
+/// the key names, and an example.
+fn empty(key: &str) -> String {
+    let (what, example) = match key {
+        "model" => ("the name the threading binds the model to", "writer"),
+        "prompt" => ("the field holding the user's message", "idea"),
+        "messages" => ("the field holding the list of messages", "chat"),
+        "system" => ("the field holding the system message", "brief"),
+        "usage" => ("the field the reply's `usage` is set to", "spent"),
+        _ => ("the field the reply's text is set to", "draft"),
+    };
+    format!("`ask`'s `{key}` is empty: write {what}, as in \"{key}\": \"{example}\"")
+}
+
+/// **`STOL-ask`.** Reads the ask of the state it names: one object, each
+/// fault refused as it is read, so serde_json places it in the ask
+/// (decision 0058, points 2, 3, 5 and 6).
+struct AskSeed<'a>(&'a str);
+
+impl<'de> DeserializeSeed<'de> for AskSeed<'_> {
+    type Value = Ask;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Ask, D::Error> {
+        struct OneAsk<'a>(&'a str);
+
+        impl<'de> Visitor<'de> for OneAsk<'_> {
+            type Value = Ask;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(
+                    f,
+                    "an ask: one object, as in {{ \"model\": \"writer\", \"prompt\": \"idea\", \"into\": \"draft\" }}"
+                )
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Ask, A::Error> {
+                let mut names: BTreeMap<&'static str, String> = BTreeMap::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    let Some(key) = ASK_KEYS.iter().copied().find(|known| *known == key) else {
+                        return Err(A::Error::custom(format!(
+                            "`ask` holds `{key}`, which an ask does not take: its keys are `model`, `prompt` or `messages`, `system`, `into` and `usage`"
+                        )));
+                    };
+                    if names.contains_key(key) {
+                        return Err(A::Error::duplicate_field(key));
+                    }
+                    let beside = |other: &str| names.contains_key(other);
+                    if (key == "prompt" && beside("messages"))
+                        || (key == "messages" && beside("prompt"))
+                    {
+                        return Err(A::Error::custom(
+                            "`ask` holds both `prompt` and `messages`: an ask asks one of the two, `prompt`, the field of the user's message, or `messages`, the field of the list of messages",
+                        ));
+                    }
+                    if (key == "system" && beside("messages"))
+                        || (key == "messages" && beside("system"))
+                    {
+                        return Err(A::Error::custom(
+                            "`ask` holds `system` beside `messages`: `system` is written only beside `prompt`; with `messages`, the system message is the first of the list",
+                        ));
+                    }
+                    let name: String = map
+                        .next_value()
+                        .map_err(|error| A::Error::custom(format!("`ask`'s `{key}`: {error}")))?;
+                    if name.is_empty() {
+                        return Err(A::Error::custom(empty(key)));
+                    }
+                    names.insert(key, name);
+                }
+                let Some(model) = names.remove("model") else {
+                    return Err(A::Error::custom(
+                        "`ask` has no `model`: write the name the threading binds the model to, as in \"model\": \"writer\"",
+                    ));
+                };
+                let Some(into) = names.remove("into") else {
+                    return Err(A::Error::custom(
+                        "`ask` has no `into`: write the field the reply's text is set to, as in \"into\": \"draft\"",
+                    ));
+                };
+                let system = names.remove("system");
+                let question = match (names.remove("prompt"), names.remove("messages")) {
+                    (Some(prompt), _) => Question::Prompt { prompt, system },
+                    (None, Some(messages)) => Question::Messages(messages),
+                    (None, None) => {
+                        return Err(A::Error::custom(
+                            "`ask` has neither `prompt` nor `messages`: write one, as in \"prompt\": \"idea\", the field holding the user's message",
+                        ));
+                    }
+                };
+                Ok(Ask {
+                    state: self.0.to_string(),
+                    model,
+                    question,
+                    into,
+                    usage: names.remove("usage"),
+                })
+            }
+        }
+
+        deserializer.deserialize_map(OneAsk(self.0))
     }
 }
 
@@ -890,6 +1018,9 @@ impl TryFrom<Document> for Weave {
                     verb,
                     line,
                 });
+            }
+            if let Some(ask) = body.ask {
+                weave.asks.push(ask);
             }
             weave.states.push(state);
         }
