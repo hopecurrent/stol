@@ -232,8 +232,13 @@ impl Place {
     /// A Worker's directory, `worker`: a `wrangler.jsonc`, and a
     /// `threading.json` naming `weave`, written as `w.stol.json`.
     fn worker(&self, weave: &str) -> Result<PathBuf, Box<dyn Error>> {
+        self.worker_in("worker", weave)
+    }
+
+    /// [`Place::worker`], in the directory `name`.
+    fn worker_in(&self, name: &str, weave: &str) -> Result<PathBuf, Box<dyn Error>> {
         self.dir(
-            "worker",
+            name,
             &[
                 ("wrangler.jsonc", "{}"),
                 ("threading.json", r#"{ "weave": "w.stol.json" }"#),
@@ -575,6 +580,29 @@ fn deploy_cloudflare_hands_the_weave_and_endpoint_and_asks_health() -> TestResul
         Some("https://stol-issues.example.test/health")
     );
     ran.no_token_in_arguments();
+    Ok(())
+}
+
+/// Plan item 23.18; decision 0029, point 3. The SHA-256 the script asks
+/// health for is the weave's, whatever its path holds: GNU `sha256sum`,
+/// handed a name that holds a `\`, as every path on Windows does, writes a
+/// `\` before the hash. The directory here is named with one: a folder of
+/// that name on Unix, two folders on Windows.
+#[test]
+fn deploy_asks_for_the_weaves_sha256_when_its_path_holds_a_backslash() -> TestResult {
+    let place = Place::new("deploy-backslash")?;
+    let worker = place.worker_in(r"back\slash", REQUESTS_ONLY)?;
+    let want = sha256_of(&worker.join("w.stol.json"))?;
+    let ran = place.deploy(
+        &[&worker.to_string_lossy(), "cloudflare"],
+        &cloudflare_env(&health(&want)),
+    )?;
+    assert_eq!(ran.code(), Some(0), "{}", ran.stderr());
+    assert!(
+        ran.stdout().contains(&format!("serves the weave {want}")),
+        "{}",
+        ran.stdout()
+    );
     Ok(())
 }
 

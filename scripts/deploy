@@ -144,11 +144,14 @@ need_tool() {
     fi
 }
 
+# The SHA-256 of the file $1, read on the tool's standard input: given a
+# name, GNU sha256sum writes a `\` before the hash of one that holds a `\`,
+# as every path on Windows does.
 sha256_of() {
     if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$1" | cut -d' ' -f1
+        sha256sum <"$1" | cut -d' ' -f1
     else
-        shasum -a 256 "$1" | cut -d' ' -f1
+        shasum -a 256 <"$1" | cut -d' ' -f1
     fi
 }
 
