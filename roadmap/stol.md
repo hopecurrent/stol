@@ -1371,10 +1371,11 @@ the line.
   the fields (0058, points 5 and 6; 0059, points 9 and 19). In
   `crates/host/src/ask/request.rs`. Brief: `design/work/40.6-the-request.md`. Blocked by 40.1.
   Size XS.
-- [ ] **40.7** — The reading of a 2xx body: the text, `finish_reason`, `refusal`, an empty
+- [x] **40.7** — The reading of a 2xx body: the text, `finish_reason`, `refusal`, an empty
   text, an `error` object in a 200, reasoning never read, `choices` empty or absent, and what the
   log keeps (0059, points 3, 5, 6, 7 and 13). Tested on written bodies and on every
-  recorded 2xx. In `crates/host/src/ask/reply.rs`. Blocked by 40.1 and 40.4. Size XS.
+  recorded 2xx. In `crates/host/src/ask/reply.rs`. Brief:
+  `design/work/40.7-the-reading-of-a-2xx-body.md`. Blocked by 40.1 and 40.4. Size XS.
 - [ ] **40.8** — The word for a status: billing in a 429 and 402 are `spent`, 408 and 409 are
   `unanswered`, 503 by the model's `service`, and the rest by 0059's table; an error body read
   for its `code` as a string or a number, and kept (points 4, 8 and 13). Tested on every
