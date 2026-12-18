@@ -57,7 +57,9 @@ command says nothing.
 6. **A case can say it.** A command's answer in a case of `stol test` may say `ended`, one of
    `timeout`, `unstarted` and `restarted`, in place of `exit`: the case stands in for the place,
    and for the host before. `exited` is said by `exit`, and `malformed` cannot be: an answer
-   prints the record with `set` laid over it.
+   prints the record with `set` laid over it. It is the key an ask's answer writes (plan item
+   40.19), and the word tells the two apart: a command's answer with an ask's word, or an ask's
+   with `unstarted` or `restarted`, is refused. `stderr` may stand beside it.
 
 ## Consequences
 

@@ -1,0 +1,36 @@
+{
+  "weave": "../../weave/ok/command-list.json",
+  "why": "A command's answer that ends without an exit.",
+  "post": [
+    {
+      "id": "a"
+    },
+    {
+      "id": 2
+    }
+  ],
+  "answers": {
+    "check": {
+      "a": [
+        {
+          "stderr": "slow",
+          "ended": "restarted"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "a": {
+      "trace": [
+        "new"
+      ],
+      "record": {
+        "size": 3
+      },
+      "said": [
+        "late"
+      ],
+      "rests": "returned"
+    }
+  }
+}

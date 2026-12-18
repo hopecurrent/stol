@@ -48,7 +48,9 @@ pub(super) struct Answer {
     pub reply: Option<String>,
     /// The reply's `usage`, beside `reply`.
     pub usage: Option<Value>,
-    /// How the ask failed: one of the nine words.
+    /// How the ask failed: one of the nine words. **`STOL-ended`.** Or how
+    /// the command ended without an exit, in place of `exit`: `timeout`,
+    /// `unstarted` or `restarted` (decision 0060, point 6).
     pub ended: Option<String>,
     /// The answer's status, beside `ended`.
     pub status: Option<u16>,
@@ -95,6 +97,23 @@ impl Answer {
             return None;
         }
         let command = self.command_keys();
+        if ask == ["ended"] && !command.is_empty() {
+            // **`STOL-ended`.** A command's `ended` may have its `stderr`.
+            let with: Vec<&str> = command
+                .iter()
+                .copied()
+                .filter(|key| *key != "stderr")
+                .collect();
+            let unexited = self.ended.as_deref().and_then(Unexited::of).is_some();
+            if with.is_empty() && unexited {
+                return None;
+            }
+            let with = if with.is_empty() { &command } else { &with };
+            return Some(format!(
+                "an answer says `ended` or {}, not both",
+                listed(with)
+            ));
+        }
         if !command.is_empty() {
             return Some(format!(
                 "an answer writes {} of an ask's answer and {} of a command's: it says how one                  ends",
@@ -122,16 +141,52 @@ impl Answer {
             return beside("reply", &["usage"]);
         }
         if let Some(word) = &self.ended {
-            if !Failed::ALL.iter().any(|failed| failed.word() == word) {
+            let command = Unexited::of(word).is_some();
+            if !command && !Failed::ALL.iter().any(|failed| failed.word() == word) {
                 let words: Vec<&str> = Failed::ALL.iter().map(|failed| failed.word()).collect();
                 return Some(format!(
-                    "`ended` is `{word}`, not one of the nine words: {}",
+                    "`ended` is `{word}`, not one of the nine words: {}; nor `unstarted` or \
+                     `restarted`, a command's",
                     listed(&words)
                 ));
             }
             return beside("ended", &["status", "wait"]);
         }
         beside("recorded", &[])
+    }
+}
+
+/// **`STOL-ended`.** How a command's answer in a case ends without an
+/// exit: one of the words a way out reads under `ended` that `exit` and
+/// `set` cannot say (decision 0060, point 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Unexited {
+    /// It was still running at its limit, and the host ended it.
+    Timeout,
+    /// It could not be started.
+    Unstarted,
+    /// Its host stopped while it ran, and the host started next ended it.
+    Restarted,
+}
+
+impl Unexited {
+    /// The three, in the order a case's words list them.
+    pub const ALL: [Self; 3] = [Self::Timeout, Self::Unstarted, Self::Restarted];
+
+    /// The word a case writes.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Timeout => "timeout",
+            Self::Unstarted => "unstarted",
+            Self::Restarted => "restarted",
+        }
+    }
+
+    /// The one `word` names, when it names one.
+    pub fn of(word: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|unexited| unexited.word() == word)
     }
 }
 

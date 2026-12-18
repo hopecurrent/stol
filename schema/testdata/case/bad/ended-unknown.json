@@ -1,0 +1,35 @@
+{
+  "weave": "../../weave/ok/command-list.json",
+  "why": "An answer's `ended` that is not a word a case may say.",
+  "post": [
+    {
+      "id": "a"
+    },
+    {
+      "id": 2
+    }
+  ],
+  "answers": {
+    "check": {
+      "a": [
+        {
+          "ended": "exited"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "a": {
+      "trace": [
+        "new"
+      ],
+      "record": {
+        "size": 3
+      },
+      "said": [
+        "late"
+      ],
+      "rests": "returned"
+    }
+  }
+}
