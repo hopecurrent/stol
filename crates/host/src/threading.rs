@@ -319,6 +319,29 @@ pub fn commands_refused(commands: &[stol_engine::Command]) -> Option<String> {
     ))
 }
 
+/// **`STOL-reaches`** (decision 0058, point 19). Why a stol does not start
+/// with the models its weave reaches: for each model `reached` lists that
+/// `bound`, a threading's `models`, does not bind, its place in the list
+/// and the words that say so, in the order the weave lists them. Empty
+/// when each is bound. A model bound and not reached is not used, and is
+/// not a fault. `stol check --host` says the same words at the name.
+#[must_use]
+pub fn models_unbound(reached: &[String], bound: &BTreeMap<String, Model>) -> Vec<(usize, String)> {
+    reached
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| !bound.contains_key(name.as_str()))
+        .map(|(place, name)| {
+            let name = serde_json::to_string(name).unwrap_or_default();
+            let why = format!(
+                "the weave reaches the model {name}, and the threading binds none by that name: \
+                 bind it under \"models\", with its \"url\" and \"model\""
+            );
+            (place, why)
+        })
+        .collect()
+}
+
 /// **`STOL-command`.** Whether `line`, a command line or a list's first
 /// item, holds a path: a `/` or a `\` in it, the one rule for every system
 /// and every place.

@@ -1415,9 +1415,9 @@ the line.
 - [ ] **40.16** — The contract every place passes gains cases for an ask, against an address
   the test serves, one for each word an answer can give; the Worker skips them until 40.21.
   Blocked by 40.15. Size XS.
-- [ ] **40.17** — A stol does not start with a model its weave reaches and its threading does
-  not bind, and `stol check --host` says so first, in the same words. Blocked by 40.11 and
-  40.12. Size XS.
+- [x] **40.17** — A stol does not start with a model its weave reaches and its threading does
+  not bind, and `stol check --host` says so first, in the same words. Brief:
+  `design/work/40.17-a-model-not-bound-stops-the-start.md`. Blocked by 40.11 and 40.12. Size XS.
 - [ ] **40.18** — `stol check` prints what a weave reaches; with `--host`, each model's
   address, or `$NAME` when a variable holds it, its key's variable by name, its `service`, and a
   warning for a model with no token cap, or, for an `ollama` model, one whose cap is only

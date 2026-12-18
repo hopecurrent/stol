@@ -488,3 +488,76 @@ fn check_0046_an_adapter_that_hears_nothing_is_a_fault_of_the_threading() -> Tes
     }
     Ok(())
 }
+
+/// A weave that reaches two models, `writer` and `reader`, and asks each.
+const REACHING: &str = r#"{
+  "weavecode": 0.1,
+  "reaches": { "models": ["writer", "reader"] },
+  "start": "drafting",
+  "state": {
+    "drafting": {
+      "ask": { "model": "writer", "prompt": "idea", "into": "draft" },
+      "move": [{ "completed": "reading" }, { "failed": "done" }]
+    },
+    "reading": {
+      "ask": { "model": "reader", "prompt": "draft", "into": "notes" },
+      "move": [{ "completed": "done" }, { "failed": "done" }]
+    },
+    "done": {}
+  }
+}
+"#;
+
+/// A model bound to an address nothing serves: no start asks it.
+const BOUND: &str = r#"{ "url": "http://127.0.0.1:9/v1/chat/completions", "model": "m" }"#;
+
+/// **`STOL-reaches`** (decision 0058, point 19). A model the weave reaches
+/// and the threading does not bind is a fault at its name under
+/// `reaches.models`, code `model-not-bound`, in the words the start refuses
+/// it in, and the stol does not start. A model bound and not reached is no
+/// fault; with each model reached bound, there is none.
+#[test]
+fn stol_reaches_check_says_a_model_not_bound_as_the_start_refuses_it() -> TestResult {
+    let folder = Folder::new("reaches")?;
+    folder.write("weave.json", REACHING)?;
+    folder.write(
+        "threading.json",
+        &format!(
+            r#"{{ "weave": "weave.json", "port": 0, "models": {{ "reader": {BOUND}, "spare": {BOUND} }} }}"#
+        ),
+    )?;
+
+    let checked = folder.stol(&["check", "--host", "threading.json"])?;
+    let json = folder.stol(&["check", "--json", "--host", "threading.json"])?;
+    let started = folder.stol(&["--host", "threading.json"])?;
+
+    let said = "the weave reaches the model \"writer\", and the threading binds none by that name: \
+                bind it under \"models\", with its \"url\" and \"model\"";
+    assert_eq!(checked.status.code(), Some(1));
+    assert_eq!(text(&checked.stdout), format!("weave.json:3:27: {said}\n"));
+    let said_json: serde_json::Value = support::slashed_json(&json.stdout)?;
+    assert_eq!(
+        said_json["faults"],
+        serde_json::json!([{
+            "line": 3,
+            "column": 27,
+            "path": "/reaches/models/0",
+            "code": "model-not-bound",
+            "message": said
+        }])
+    );
+    assert_ne!(started.status.code(), Some(0));
+    let refused = text(&started.stderr);
+    assert!(refused.contains(said), "{refused}");
+    assert!(!refused.contains("\"reader\""), "{refused}");
+
+    folder.write(
+        "threading.json",
+        &format!(
+            r#"{{ "weave": "weave.json", "models": {{ "writer": {BOUND}, "reader": {BOUND} }} }}"#
+        ),
+    )?;
+    let bound = folder.stol(&["check", "--host", "threading.json"])?;
+    assert_eq!(bound.status.code(), Some(0), "{}", text(&bound.stdout));
+    Ok(())
+}

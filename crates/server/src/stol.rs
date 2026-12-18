@@ -43,7 +43,7 @@
 //! when the stol stops, an adapter's queue drops an event when it is full,
 //! and [`RunningStol::steps`] counts the calls to `step`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -54,6 +54,7 @@ use stol_core::StolManifest;
 use stol_engine::construct::{ConstructionError, StolParts};
 use stol_engine::{Line, Started};
 use stol_host::Keep;
+use stol_host::ask::Model;
 use stol_host::event::LOG_KEEP;
 use stol_host::host::{self as shared, Ran, Told};
 use stol_host::request::{Request, Response};
@@ -118,6 +119,10 @@ pub struct HostConfig {
     /// threading's `variables` names them: each one set is passed as
     /// `docker run -e NAME` ([`command`]). Nothing without an image.
     pub variables: Vec<String>,
+    /// The models the threading binds, by name, as its `models` writes
+    /// them: a stol whose weave reaches a model not here does not start
+    /// (`STOL-reaches`, decision 0058, point 19).
+    pub models: BTreeMap<String, Model>,
 }
 
 pub use stol_host::serve::{AsItStands, Served};
