@@ -1379,9 +1379,10 @@ the line.
   `unanswered`, 503 by the model's `service`, and the rest by 0059's table; an error body read
   for its `code` as a string or a number, and kept (points 4, 8 and 13). Tested on every
   recorded error. In `crates/host/src/ask/status.rs`. Blocked by 40.1 and 40.4. Size XS.
-- [ ] **40.9** — `wait`: `retry-after-ms`, then `Retry-After` as seconds, then as an HTTP date
+- [x] **40.9** — `wait`: `retry-after-ms`, then `Retry-After` as seconds, then as an HTTP date
   from the time handed in; rounded up; none for zero, less, or unreadable; one hour at most
-  (0059, point 14). In `crates/host/src/ask/wait.rs`. Blocked by 40.1. Size XS.
+  (0059, point 14). In `crates/host/src/ask/wait.rs`. Brief:
+  `design/work/40.9-reading-how-long-to-wait.md`. Blocked by 40.1. Size XS.
 - [ ] **40.10** — The ending of an answer: 40.7, 40.8 and 40.9 put together in the order of
   0059's table, completed with its patch and what the log keeps, or failed with its word, `status`
   and `wait`. A test reads every recorded reply and checks its `ends`
