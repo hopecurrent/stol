@@ -1376,10 +1376,11 @@ the line.
   log keeps (0059, points 3, 5, 6, 7 and 13). Tested on written bodies and on every
   recorded 2xx. In `crates/host/src/ask/reply.rs`. Brief:
   `design/work/40.7-the-reading-of-a-2xx-body.md`. Blocked by 40.1 and 40.4. Size XS.
-- [ ] **40.8** — The word for a status: billing in a 429 and 402 are `spent`, 408 and 409 are
+- [x] **40.8** — The word for a status: billing in a 429 and 402 are `spent`, 408 and 409 are
   `unanswered`, 503 by the model's `service`, and the rest by 0059's table; an error body read
   for its `code` as a string or a number, and kept (points 4, 8 and 13). Tested on every
-  recorded error. In `crates/host/src/ask/status.rs`. Blocked by 40.1 and 40.4. Size XS.
+  recorded error. In `crates/host/src/ask/status.rs`. Brief:
+  `design/work/40.8-the-word-for-a-status.md`. Blocked by 40.1 and 40.4. Size XS.
 - [x] **40.9** — `wait`: `retry-after-ms`, then `Retry-After` as seconds, then as an HTTP date
   from the time handed in; rounded up; none for zero, less, or unreadable; one hour at most
   (0059, point 14). In `crates/host/src/ask/wait.rs`. Brief:
