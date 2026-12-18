@@ -1,7 +1,8 @@
 //! `stol check`: print every fault the host would refuse a weave for
 //! (decision 0026, point 2), then each warning: what the host starts but
 //! is likely a slip. Given a threading, it checks the weave the threading
-//! names, and each command the host would not find.
+//! names, each model it reaches that the threading does not bind, and each
+//! command the host would not find.
 //!
 //! The faults are found by [`stol_tools::check`], in this process; this
 //! file reads the files and says what was found, as lines or as one JSON
@@ -80,7 +81,11 @@ pub(crate) fn print_said(out: &mut impl Write, shown: &str, faults: &[Fault], wa
 /// found beside the threading as a host finds it ([`threading::beside`]), as
 /// [`check`] does, then each command the host's start would refuse it
 /// for (`command::unfound`), as the threading's `image` says where
-/// it runs, each said at its state's command key, code `missing-command`. A threading that does not parse, names no weave, or
+/// it runs, each said at its state's command key, code `missing-command`.
+/// Before those, each model the weave reaches that the threading does not
+/// bind, in the words the start refuses it in, at its name under
+/// `reaches.models`, code `model-not-bound` (`STOL-reaches`, decision
+/// 0058, point 19). A threading that does not parse, names no weave, or
 /// has an adapter that hears nothing, is a fault of the threading's own
 /// file; so is a name an adapter hears that no way out of the weave says,
 /// placed at the name, code `never-said` (`STOL-hears`). A threading with a
@@ -180,14 +185,15 @@ fn faults_of_threading(threading: &Path) -> Result<Found, (Option<String>, Strin
     // The weave is found beside the threading, as the host finds it.
     let document =
         Threading::from_json(&written).map(|document| threading::beside(document, threading));
-    let (weave, leaves, adapters, inside) = match document {
+    let (weave, leaves, adapters, inside, models) = match document {
         Ok(Threading {
             weave: Some(weave),
             leaves,
             adapters,
             image,
+            models,
             ..
-        }) => (weave, leaves, adapters, image.is_some()),
+        }) => (weave, leaves, adapters, image.is_some(), models),
         Ok(_) => {
             let message = "the threading names no weave: say which with \"weave\"".to_string();
             let fault = stol_tools::check::at(&written, &[], "no-weave", message);
@@ -206,10 +212,20 @@ fn faults_of_threading(threading: &Path) -> Result<Found, (Option<String>, Strin
     let mut warnings = Vec::new();
     let mut threading_faults = Vec::new();
     // A weave that does not build says only why: the host stops there too.
-    let parts = Weave::from_json(&text)
-        .ok()
-        .and_then(|weave| weave.parts::<serde_json::Value, ()>("weave").ok());
+    let read = Weave::from_json(&text).ok();
+    let reached = read
+        .as_ref()
+        .and_then(Weave::reached)
+        .map(<[String]>::to_vec)
+        .unwrap_or_default();
+    let parts = read.and_then(|weave| weave.parts::<serde_json::Value, ()>("weave").ok());
     if let Some(parts) = parts {
+        let unbound = stol_host::threading::models_unbound(&reached, &models);
+        faults.extend(unbound.into_iter().map(|(place, why)| {
+            let place = place.to_string();
+            let path = ["reaches", "models", &place];
+            stol_tools::check::at(&text, &path, "model-not-bound", why)
+        }));
         let leaves = leaves
             .into_iter()
             .map(|(name, leaf)| (name, leaf.leaf()))

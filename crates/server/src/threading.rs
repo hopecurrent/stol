@@ -29,6 +29,7 @@
 //! | `log_keep` | how much of the end of one command's stderr is kept, in the record's log and in the events: a whole number and `b`, `kb` or `mb`, as in `"8kb"` | 8 KB ([`stol_host::event::LOG_KEEP`]) |
 //! | `image` | the image every command of the weave is run in, as `docker run` takes it: each command runs in a new container of it ([`crate::command`]) | each command runs on the machine itself |
 //! | `variables` | the names of the variables a command's container is handed, with `image`: each one set here is passed as `docker run -e NAME`, its value never on a command line ([`crate::command`]) | a container is handed no variable |
+//! | `models` | each model the weave may ask, by name: its `url`, `model`, `key`, `limit`, `service` and `body` (decision 0058, point 14; decision 0059, point 9) | the stol binds no model, and a weave that reaches one does not start ([`start_on`]) |
 //!
 //! **`STOL-entry`.** A weave names its start, and this document says
 //! nothing of where a record is placed. **`STOL-start`.** A posted record
@@ -74,6 +75,7 @@
 //! given beside a document stands over what the document says
 //! ([`Threading::over`]).
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -85,6 +87,7 @@ use tokio::net::{TcpListener, ToSocketAddrs};
 use crate::command::{self, Leaves};
 use crate::journal::Journal;
 use crate::stol::{self, HostConfig, RunningStol};
+use stol_host::ask::Model;
 use stol_host::threading::Settled;
 pub use stol_host::threading::{FromEnv, Threading, Token, WrittenLeaf};
 
@@ -183,6 +186,7 @@ pub fn settle_with(
         log_keep,
         image: document.image,
         variables: document.variables,
+        models: document.models,
     })
 }
 
@@ -220,6 +224,8 @@ pub struct Host {
     /// The variables a command's container is handed, by name, each one
     /// that is set; nothing without an image.
     pub variables: Vec<String>,
+    /// The models the threading binds, by name, as it writes them.
+    pub models: BTreeMap<String, Model>,
 }
 
 impl Host {
@@ -250,6 +256,7 @@ impl Host {
             weave: None,
             image: self.image,
             variables: self.variables,
+            models: self.models,
         };
         let path = Path::new(&self.weave);
         let name = self.name.unwrap_or_else(|| name_of(path));
@@ -317,10 +324,16 @@ fn read_weave(path: &Path) -> io::Result<(Weave, String)> {
 /// a file in that folder is only looked for, since the image runs it, not
 /// this machine.
 ///
+/// **`STOL-reaches`.** A model the weave reaches that the threading does
+/// not bind refuses the start, as `stol_host::threading::models_unbound`
+/// says, and `stol check --host` says it first in the same words
+/// (decision 0058, point 19).
+///
 /// # Errors
 ///
 /// An [`io::Error`] when the weave's document cannot be read or is not
-/// a stol, when a command it names is missing, when the journal cannot be
+/// a stol, when a model it reaches is not bound, when a command it names is
+/// missing, when the journal cannot be
 /// opened or its lock cannot be taken, and as [`stol::start`].
 pub fn start_on(
     path: &Path,
@@ -340,9 +353,19 @@ fn start_named(
     mut config: HostConfig,
 ) -> io::Result<RunningStol> {
     let (weave, written) = read_weave(path)?;
+    let reached = weave.reached().map(<[String]>::to_vec).unwrap_or_default();
     let parts = weave
         .parts::<Value, _>(name)
         .map_err(|errors| stol::refused(&errors))?;
+    let unbound = stol_host::threading::models_unbound(&reached, &config.models);
+    if !unbound.is_empty() {
+        let unbound: Vec<String> = unbound.into_iter().map(|(_, why)| why).collect();
+        return Err(io::Error::other(format!(
+            "weave {}: {}",
+            path.display(),
+            unbound.join("; ")
+        )));
+    }
     config.weave = Some(written);
     config.folder = path.parent().map(Path::to_path_buf);
     let folder = config.folder.clone().unwrap_or_default();

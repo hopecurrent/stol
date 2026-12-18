@@ -96,6 +96,7 @@ where
         weave: None,
         image: None,
         variables: Vec::new(),
+        models: std::collections::BTreeMap::new(),
     };
     serve_as(line, store, config).await
 }

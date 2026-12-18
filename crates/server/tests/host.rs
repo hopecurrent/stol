@@ -36,6 +36,7 @@ const CONFIG: HostConfig = HostConfig {
     weave: None,
     image: None,
     variables: Vec::new(),
+    models: std::collections::BTreeMap::new(),
 };
 
 /// What these tests read of a work item the dev stol holds: the state it

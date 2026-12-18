@@ -80,6 +80,7 @@ fn stol_threading_fills_in_what_is_left_out() -> TestResult {
             log_keep: 8 * 1024,
             image: None,
             variables: Vec::new(),
+            models: std::collections::BTreeMap::new(),
         }
     );
     assert_eq!(DEFAULT_PORT, 3000);
