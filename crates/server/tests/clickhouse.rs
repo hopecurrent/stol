@@ -17,7 +17,6 @@
 mod program;
 
 use std::error::Error;
-use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
@@ -99,16 +98,20 @@ fn credentials(endpoint: &str, key: &str, role: &str) -> Result<(String, String)
     Ok((user.to_string(), password.to_string()))
 }
 
-/// 24 letters and digits from `/dev/urandom`: the throwaway `default`'s
-/// password.
-fn random() -> Result<String, Failure> {
+/// 24 letters and digits: the throwaway `default`'s password. They are
+/// drawn from the keys the standard library takes from the system's own
+/// source of random bytes for each hash map, on every system; a file such
+/// as `/dev/urandom` is not there on each.
+fn random() -> String {
+    use std::hash::{BuildHasher, RandomState};
     const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    let mut bytes = [0u8; 24];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes
-        .iter()
-        .map(|b| char::from(ALPHABET[usize::from(*b) % ALPHABET.len()]))
-        .collect())
+    let keys = RandomState::new();
+    (0..24u8)
+        .map(|at| {
+            let drawn = keys.hash_one(at) % ALPHABET.len() as u64;
+            char::from(ALPHABET[drawn as usize])
+        })
+        .collect()
 }
 
 /// A ClickHouse in Docker, removed when dropped.
@@ -159,7 +162,7 @@ fn docker_is_here(test: &str) -> bool {
 /// Start a ClickHouse whose `default` has a random password, published on
 /// a free port of 127.0.0.1, and wait until it answers.
 async fn start(client: &reqwest::Client) -> Result<ClickHouse, Failure> {
-    let key = random()?;
+    let key = random();
     let name = format!("stol-clickhouse-test-{}", std::process::id());
     // The password reaches docker in its environment, not as an argument.
     let started = Command::new("docker")
@@ -561,4 +564,19 @@ fn decision_0037_http_only_to_this_machine() -> TestResult {
         }
     }
     Ok(())
+}
+
+/// Decision 0037. The throwaway ClickHouse's password is made on every
+/// system: 24 letters and digits, not the same twice.
+#[test]
+fn decision_0037_a_throwaway_password_is_made_on_every_system() {
+    let (one, two) = (random(), random());
+    for password in [&one, &two] {
+        assert_eq!(password.len(), 24, "{password}");
+        assert!(
+            password.chars().all(|c| c.is_ascii_alphanumeric()),
+            "{password}"
+        );
+    }
+    assert_ne!(one, two);
 }
