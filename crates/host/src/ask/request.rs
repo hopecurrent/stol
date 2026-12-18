@@ -30,10 +30,6 @@ use crate::threading::SettledModel;
 /// Why the record does not hold the fields the ask names, in the type
 /// they need: the ask ends `unasked`, and nothing is sent (decision 0058,
 /// the table's last row, points 5 and 6).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "plan item 40.14 hands out the request")
-)]
 pub(crate) fn request(
     number: u64,
     model: &SettledModel,

@@ -561,15 +561,29 @@ impl Threading {
         &self,
         lookup: impl Fn(&str) -> Option<String>,
     ) -> Result<BTreeMap<String, SettledModel>, String> {
-        self.models
-            .iter()
-            .map(|(name, model)| {
-                settle_model(model, &lookup)
-                    .map(|settled| (name.clone(), settled))
-                    .map_err(|why| format!("model {name}: {why}"))
-            })
-            .collect()
+        settle_models(&self.models, lookup)
     }
+}
+
+/// **`STOL-ask`.** Each model of `models`, a threading's, as a host asks it,
+/// its variables read by `lookup`, as [`Threading::settled_models`] reads
+/// them.
+///
+/// # Errors
+///
+/// As [`Threading::settled_models`].
+pub fn settle_models(
+    models: &BTreeMap<String, Model>,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Result<BTreeMap<String, SettledModel>, String> {
+    models
+        .iter()
+        .map(|(name, model)| {
+            settle_model(model, &lookup)
+                .map(|settled| (name.clone(), settled))
+                .map_err(|why| format!("model {name}: {why}"))
+        })
+        .collect()
 }
 
 /// **`STOL-ask`.** A model as a host asks it ([`Threading::settled_models`]):

@@ -30,6 +30,13 @@
 //!   (`STOL-restart`, decision 0053). A command whose record is deleted while it runs
 //!   ([`Host::stops`](shared::Host::stops)) is killed the same way
 //!   (`STOL-delete`).
+//! - **ask** (`STOL-ask`, decisions 0058 and 0059). Each request the host
+//!   says to send ([`Host::requests`](shared::Host::requests)) is sent off
+//!   to one side, once, from the laptop itself, with or without an image
+//!   ([`ask`](crate::ask)), and what came back is handed back by its number
+//!   ([`Host::answered`](shared::Host::answered)). A request still waiting
+//!   when the stol stops is dropped: the next host ends it `unanswered`
+//!   (`STOL-restart`). The address and the key are never said.
 //! - **deliver** (decision 0025). Each event the host says
 //!   ([`Host::deliveries`](shared::Host::deliveries)) is queued for the adapters it names ([`events`](crate::events)):
 //!   delivering never waits.
@@ -54,12 +61,12 @@ use stol_core::StolManifest;
 use stol_engine::construct::{ConstructionError, StolParts};
 use stol_engine::{Line, Started};
 use stol_host::Keep;
-use stol_host::ask::Model;
+use stol_host::ask::{self as asking, Answer, Model};
 use stol_host::event::LOG_KEEP;
 use stol_host::host::{self as shared, Ran, Told};
 use stol_host::request::{Request, Response};
 use stol_host::serve::{WeaveId, sha256};
-use stol_host::threading::{Settled, Token};
+use stol_host::threading::{Settled, Token, settle_models};
 use tokio::{
     net::{TcpListener, ToSocketAddrs},
     sync::{Notify, watch},
@@ -68,6 +75,7 @@ use tokio::{
 };
 
 use crate::{
+    ask,
     command::{self, Leaves},
     events::Events,
     http::{self, Fetch},
@@ -242,6 +250,9 @@ struct Hosted<R, S> {
     image: Option<String>,
     /// The variables each container is handed, by name.
     variables: Vec<String>,
+    /// What each ask's request is sent with; why there is none, when no
+    /// client could be built.
+    client: Result<reqwest::Client, String>,
 }
 
 impl<R, S> Hosted<R, S>
@@ -276,6 +287,11 @@ where
         for started in host.commands() {
             self.run(started);
         }
+        let (requests, wake) = host.requests(unix_ms());
+        self.wake_at(wake);
+        for request in requests {
+            self.send(request);
+        }
         // After the commands, so one started and stopped in one turn is
         // stopped.
         let running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
@@ -301,6 +317,40 @@ where
         let (_, wake) = host.command_ended(number, ran, unix_ms());
         self.wake_at(wake);
         self.carry_out(&mut host);
+    }
+
+    /// Hand the host what came back for ask `number`. One the store could
+    /// not keep the host says again itself, at the wake it asks for.
+    fn answered(self: &Arc<Self>, number: u64, answer: &Answer) {
+        let mut host = self.host();
+        let (_, wake) = host.answered(number, answer, unix_ms());
+        self.wake_at(wake);
+        self.carry_out(&mut host);
+    }
+
+    /// **`STOL-ask`.** Send the request the host made, off to one side,
+    /// once, and hand back what came back, by its number. A request still
+    /// waiting when the stol stops is dropped, and the host is not told of
+    /// it: the next one ends it `unanswered` (`STOL-restart`).
+    fn send(self: &Arc<Self>, request: asking::Request) {
+        let hosted = Arc::clone(self);
+        let mut stopped = self.stopped.clone();
+        tokio::spawn(async move {
+            let sending = async {
+                match &hosted.client {
+                    Ok(client) => ask::send(client, &request).await,
+                    Err(why) => Answer::NoneCame {
+                        why: why.clone(),
+                        limit_passed: false,
+                    },
+                }
+            };
+            let answer = tokio::select! {
+                answer = sending => answer,
+                _ = stopped.changed() => return,
+            };
+            hosted.answered(request.number, &answer);
+        });
     }
 
     /// **`STOL-verb`** / **`STOL-exit`.** Run the command the host said to
@@ -485,8 +535,13 @@ where
         adapters,
         log_keep: config.log_keep.unwrap_or(LOG_KEEP),
     };
-    let mut host =
-        Host::new(stol, store, told).map_err(|error| std::io::Error::other(error.to_string()))?;
+    // A variable a model names that is not set stops the start, as a
+    // token's does (decision 0058, point 15).
+    let models = settle_models(&config.models, |name| std::env::var(name).ok())
+        .map_err(std::io::Error::other)?;
+    let mut host = Host::new(stol, store, told)
+        .map_err(|error| std::io::Error::other(error.to_string()))?
+        .with_models(models);
     let due = host.sooner(unix_ms());
     let (stop, _) = watch::channel(());
     let (events, mut tasks) = Events::start(config.adapters, &stop.subscribe());
@@ -500,6 +555,7 @@ where
         events,
         image: config.image,
         variables: config.variables,
+        client: ask::client(),
     });
 
     let app = http::router(Arc::new(Arc::clone(&hosted)));
