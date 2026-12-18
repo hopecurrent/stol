@@ -196,8 +196,16 @@ The owner may change any of these.
 
 12. **stol warns of a model with no token cap, and does not refuse it.** `stol check --host` warns of a
     model whose `body` writes neither `max_completion_tokens` nor `max_tokens`. stol does not
-    choose between the two. OpenAI deprecates `max_tokens`, OpenRouter documents it, and Ollama
-    takes both (R1, R7, R8).
+    choose between the two. OpenAI deprecates `max_tokens`, and OpenRouter documents it (R1,
+    R7).
+
+    **Corrected on 2026-12-18, by the recorded replies of plan item 40.4.** This point said
+    Ollama takes both (R8). Ollama 0.35.0 answers past `max_completion_tokens` and stops at
+    `max_tokens` (`crates/host/tests/recorded/ollama/2026-12-18-max-completion-tokens-ignored.json`
+    and `2026-12-18-cut.json`; the note's table has the row). So `stol check --host` also warns
+    of a model whose `service` is `ollama` and whose `body` writes `max_completion_tokens` and
+    not `max_tokens`: Ollama does not obey that cap. stol still sends what the threading wrote,
+    and refuses neither.
 
 13. **What stol keeps of an answer goes to the record's log, not the record.** Where a command's
     stderr goes, the log of an ask keeps one JSON object: the `model` that answered, the reply's
@@ -253,6 +261,8 @@ The owner may change any of these.
 - The nine words, `spent`, `cut`, and `empty` first of all, and the order of the table's rows.
 - `service` and `body` as the threading's keys, and the keys `body` refuses.
 - The cap of one hour on `Retry-After`.
+- The warning for an Ollama model whose cap is only `max_completion_tokens` (point 12, as
+  corrected).
 - What stol keeps, and that it goes to the log, not the record.
 - A JSON Schema crate for the tests.
 - Who records the replies of the services that need a key, and with which account.

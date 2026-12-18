@@ -1415,7 +1415,8 @@ the line.
   40.12. Size XS.
 - [ ] **40.18** — `stol check` prints what a weave reaches; with `--host`, each model's
   address, or `$NAME` when a variable holds it, its key's variable by name, its `service`, and a
-  warning for a model with no token cap (0059, point 12). `--json` says the same as data.
+  warning for a model with no token cap, or, for an `ollama` model, one whose cap is only
+  `max_completion_tokens` (0059, point 12, as corrected). `--json` says the same as data.
   Blocked by 40.17. Size XS.
 - [ ] **40.19** — `stol test` stands in for an ask: `reply` and `usage`; `ended`, `status` and
   `wait`, any of the nine words; or `recorded`, a file read through 40.10 (0059, point 18). The
