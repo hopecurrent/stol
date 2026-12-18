@@ -1267,19 +1267,18 @@ Each item is its own pull request, with the test that failed before it.
 | 38.4 | The journal stops growing without bound, a move writes what changed, and a record's log has a bound | S | ready | 38.3 | — |
 | 38.5 | A store that fails at a wake is said, and tried again less and less often | XS | ready | — | — |
 | 38.6 | The line that says a record is gone names the record | XXS | ready | — | — |
-| 38.7 | A way out can tell that a command ended because a host started again (decision 0053), so a weave asks again only for what a restart cut off | XS | proposed | 40.3 | the owner |
+| 38.7 | A way out reads why a command failed, `restarted` among the words, so a weave goes round again only on the failures it names (decision 0060) | XS | in progress | 40.3 | — |
 
-**38.7, proposed by the writer, for the owner to confirm.** The smallest shape: when a host
-started again says a command failed (`STOL-restart`), it hands the ways out `{"ended":
-"restarted"}` for that one try, read as `{ "query": "ended" }`, as an ask's word is (40.3). A
-command that failed by itself hands nothing, so the word is there only after a restart. A weave
-writes `{ "failed": "<a state that leads back to the call>", "when": { "eq": [{ "query": "ended" },
-"restarted"] } }` before its other way out after a failure. No new key and no new way out: the engine already shows
-the ways out what a failed ask says, after 40.3. Touches `crates/host/src/host.rs` (the ending
-`cut_off` says), `crates/engine/src/step.rs` (a failed command's ending shows what the host
-said), `crates/host/tests/again.rs`, and `STOL-restart` in `specs/stol.md`. For the owner: the
-word, whether it needs a decision of its own (it adds to 0053), and whether an ask cut off the
-same way says `restarted` in place of `unanswered` (decision 0059, "Not decided here").
+**38.7, approved by the owner on 2026-12-18, and widened by the owner's word that day**
+("retry when failed, retry when disconnect, etc"). Decision 0060: a command that failed hands
+its ways out one word under `ended`, read as `{ "query": "ended" }` for one try, as an ask's word
+is: `restarted`, `timeout`, `unstarted`, `malformed` or `exited`. An ask its host stopped while
+it waited ends `restarted` too (40.14). No new key, no new way out, no counter. A weave writes
+`{ "failed": "<a state that leads back to the call>", "when": { "eq": [{ "query": "ended" },
+"restarted"] } }` before its other way out after a failure. A case of `stol test` may say
+`ended` for a command. In `crates/engine/src/step.rs` (the word shown), `crates/host/src/host.rs`
+(the word read from an ending, and `restarted`), `crates/server/src/test/` (the case), the
+guide's section on going round again, and `STOL-ended` in `specs/stol.md`.
 
 ## 39. A stol on every system (three items)
 
@@ -1407,8 +1406,8 @@ the line.
 - [ ] **40.14** — The host hands out each request to make, as it hands out each command to
   start, and hears what came back, which 40.10 makes an ending for the engine; the events
   `started` and `ended`, and the log keeps what 40.10 kept (0059, point 13); a host started
-  again ends an ask that was waiting as `unanswered`. In `crates/host/src/host.rs`. Blocked by
-  40.3, 40.5, 40.6 and 40.10. Size XS.
+  again ends an ask that was waiting as `restarted` (decision 0060). In
+  `crates/host/src/host.rs`. Blocked by 40.3, 40.5, 40.6 and 40.10. Size XS.
 - [ ] **40.15** — The laptop sends the request: one `POST`, no redirect followed, at most the
   model's limit, the reply read to 1 MiB, the status, the headers and the body said back; with
   or without an `image`. In `crates/server/src/stol.rs` and a new `crates/server/src/ask.rs`.
@@ -1536,7 +1535,7 @@ past 40.15.
 40.11, 40.12 → 40.17 → 40.18        40.3, 40.10 → 40.19      40.11, 40.12, 40.19 → 40.20
 40.15, 40.18, 40.19 → 40.22         40.19, 40.20, 40.22 → 40.23
 40.4, 40.10 → 40.24 (waits on the owner)
-40.3 → 38.7 (waits on the owner)
+40.3 → 38.7
 ```
 
 **Parallel lanes.** §2 and §3 share no files: two workers can run them at once.

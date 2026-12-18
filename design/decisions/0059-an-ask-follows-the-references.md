@@ -6,7 +6,8 @@ the note `design/what-ask-follows.md`. Supersedes, in decision 0058, its table o
 ends, points 10, 12, 13, and 24, and the line "The service's other settings" under "Not decided
 here". Adds to points 7, 9, 14, and 22 of 0058. The rest of 0058 stands: the call `ask` and its
 keys, `reaches`, a model bound by name in the threading, the six words that stay, a Worker that
-asks, and the engine that knows no HTTP.
+asks, and the engine that knows no HTTP. Superseded in part by decision 0060: an ask its host
+stopped while it waited ends `restarted`, not `unanswered`.
 
 ## Context
 
@@ -97,7 +98,7 @@ for one try, with `status` and `wait` when there are, as in 0058:
 |---|---|---|
 | the record does not hold the fields the ask names, in the type they need; stol sends nothing | `unasked` | 0058 |
 | no answer within the model's `limit` | `timeout` | 0058 |
-| no answer: no connection, or the host stopped while it waited (decision 0053) | `unanswered` | 0058 |
+| no answer: no connection, or the host stopped while it waited (decision 0053; superseded by 0060 for the host that stopped, which ends `restarted`) | `unanswered` | 0058 |
 | an answer longer than 1 MiB | `malformed` | 0058 |
 | 200 to 299, whose JSON holds an `error` object, at its top or in `choices[0]` | as the status its `code` names, by the rows below, when `code` holds a status from 400 to 599; else `unanswered` | R7 errors, R5 |
 | 200 to 299, `finish_reason` `error` with no `error` object | `unanswered` | R7 |
@@ -277,7 +278,8 @@ The owner may change any of these.
 - Waiting as long as `wait` says, in place of a written `after` (as in 0058).
 - A crate shared with another project, when two need the same reading.
 - Whether an ask that a host started again ended keeps the word `unanswered`; plan item 38.7
-  proposes a word a way out can read for a command, and an ask may take the same.
+  proposes a word a way out can read for a command, and an ask may take the same. Settled by
+  0060: it ends `restarted`.
 
 ## Consequences
 
