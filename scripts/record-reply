@@ -1,0 +1,163 @@
+#!/bin/sh
+# scripts/record-reply — ask one service one question written for recording,
+# and keep what came back as a recorded reply (plan item 40.4; decision
+# 0059, points 16 and 17; the note design/what-ask-follows.md).
+#
+# usage   scripts/record-reply --service <service> --shows <what>
+#                              --ends <word> --sent <file>
+#                              [--version <version>] [--extends <a,b,...>]
+#
+#   --service  the folder under crates/host/tests/recorded/: openai,
+#              openrouter, ollama or llama.cpp
+#   --shows    what the reply shows, in a few words joined by "-": the
+#              file's name is the date and this, as 2026-12-18-cut.json
+#   --ends     the word the reply must end with, by decision 0059's table:
+#              completed, or one of the nine
+#   --sent     a file holding the request body to send, a JSON object: a
+#              question written for recording, nothing personal in it
+#   --version  the service's version, when it says one
+#   --extends  the extensions of the note's table the reply shows, by the
+#              names crates/host/tests/recorded.rs lists, joined by ","
+#
+# env     MODEL_URL  the chat completions address to send to, as
+#                    http://localhost:11434/v1/chat/completions. It is
+#                    never written into the file.
+#         MODEL_KEY  the key, sent as `Authorization: Bearer`, when the
+#                    service needs one. It is never written, never an
+#                    argument of a command, and never printed.
+#
+# What the file keeps (point 17): the service, its version, the date, the
+# body sent, the status, the headers content-type, retry-after,
+# retry-after-ms, x-request-id and date, and the body as it came: as JSON
+# under `body`, or as text under `body_text` when it is not JSON. No
+# address, no key, no cookie, no account, organization or project header.
+# The script refuses to write a file that holds the address's host or the
+# key. Read the file before committing it all the same: a reply may echo
+# what was sent.
+#
+# needs   curl, jq
+set -eu
+cd "$(dirname "$0")/.."
+
+usage() {
+    echo "usage: scripts/record-reply --service <service> --shows <what> --ends <word> --sent <file> [--version <version>] [--extends <a,b>]" >&2
+    exit 2
+}
+
+service="" shows="" ends="" sent="" version="" extends=""
+while [ $# -gt 0 ]; do
+    [ $# -ge 2 ] || usage
+    case "$1" in
+    --service) service=$2 ;;
+    --shows) shows=$2 ;;
+    --ends) ends=$2 ;;
+    --sent) sent=$2 ;;
+    --version) version=$2 ;;
+    --extends) extends=$2 ;;
+    *) usage ;;
+    esac
+    shift 2
+done
+[ -n "$service" ] && [ -n "$shows" ] && [ -n "$ends" ] && [ -n "$sent" ] || usage
+
+case "$service" in
+openai | openrouter | ollama | llama.cpp) ;;
+*)
+    echo "record-reply: no service \"$service\"" >&2
+    exit 2
+    ;;
+esac
+case "$shows" in
+*[!a-z0-9-]* | -* | *-)
+    echo "record-reply: --shows is lower-case words joined by \"-\"" >&2
+    exit 2
+    ;;
+esac
+words="completed refused limited spent cut empty timeout malformed unanswered unasked"
+case " $words " in
+*" $ends "*) ;;
+*)
+    echo "record-reply: no ending \"$ends\"" >&2
+    exit 2
+    ;;
+esac
+if [ -z "${MODEL_URL:-}" ]; then
+    echo "record-reply: MODEL_URL is not set" >&2
+    exit 2
+fi
+jq -e 'type == "object"' "$sent" >/dev/null || {
+    echo "record-reply: $sent is not a JSON object" >&2
+    exit 2
+}
+
+day=$(date -u +%Y-%m-%d)
+out="crates/host/tests/recorded/$service/$day-$shows.json"
+if [ -e "$out" ]; then
+    echo "record-reply: $out is there already" >&2
+    exit 1
+fi
+
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+
+# The key goes to curl in a file of its own headers, never on the command
+# line, where another program could read it.
+: >"$scratch/auth"
+if [ -n "${MODEL_KEY:-}" ]; then
+    printf 'Authorization: Bearer %s\n' "$MODEL_KEY" >"$scratch/auth"
+fi
+
+status=$(curl -sS --max-time 600 -o "$scratch/body" -D "$scratch/head" \
+    -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+    -H "@$scratch/auth" --data-binary "@$sent" "$MODEL_URL")
+
+# The headers kept, by name in lower case; the last response's only.
+tr -d '\r' <"$scratch/head" | awk '
+    /^HTTP\// { delete kept; next }
+    {
+        i = index($0, ":"); if (i == 0) next
+        name = tolower(substr($0, 1, i - 1)); value = substr($0, i + 1)
+        sub(/^[ \t]+/, "", value)
+        if (name == "content-type" || name == "retry-after" || name == "retry-after-ms" || name == "x-request-id" || name == "date") kept[name] = value
+    }
+    END { for (n in kept) printf "%s\t%s\n", n, kept[n] }
+' >"$scratch/kept"
+jq -Rn '[inputs | split("\t") | {(.[0]): .[1]}] | add // {}' <"$scratch/kept" >"$scratch/headers.json"
+
+if jq -e . "$scratch/body" >/dev/null 2>&1; then
+    jq '{body: .}' "$scratch/body" >"$scratch/reply.json"
+else
+    jq -Rs '{body_text: .}' "$scratch/body" >"$scratch/reply.json"
+fi
+
+jq -n \
+    --arg service "$service" --arg version "$version" --arg date "$day" \
+    --argjson status "$status" --arg ends "$ends" --arg extends "$extends" \
+    --slurpfile sent "$sent" --slurpfile headers "$scratch/headers.json" \
+    --slurpfile reply "$scratch/reply.json" '
+    {service: $service}
+    + (if $version == "" then {} else {version: $version} end)
+    + {date: $date, sent: $sent[0], status: $status, headers: $headers[0]}
+    + $reply[0]
+    + {ends: $ends, extends: ($extends | split(",") | map(select(. != "")))}
+' | tr -d '\r' >"$scratch/out.json"
+
+# Point 17: nothing of the address's host or of the key is written.
+host=$(printf '%s' "$MODEL_URL" | sed -e 's|^[a-zA-Z]*://||' -e 's|[/:].*$||')
+case "$host" in
+localhost | 127.0.0.1 | "") ;;
+*)
+    if grep -qiF "$host" "$scratch/out.json"; then
+        echo "record-reply: the reply holds the address's host; nothing written" >&2
+        exit 1
+    fi
+    ;;
+esac
+if [ -n "${MODEL_KEY:-}" ] && grep -qF "$MODEL_KEY" "$scratch/out.json"; then
+    echo "record-reply: the reply holds the key; nothing written" >&2
+    exit 1
+fi
+
+mkdir -p "$(dirname "$out")"
+cp "$scratch/out.json" "$out"
+echo "record-reply: wrote $out, status $status" >&2

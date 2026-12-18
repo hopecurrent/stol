@@ -1,0 +1,53 @@
+{
+  "service": "ollama",
+  "version": "0.35.0",
+  "date": "2026-12-18",
+  "sent": {
+    "model": "gpt-oss:20b",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Name the three primary colours of light, one per line, and nothing else."
+      }
+    ],
+    "stream": false,
+    "max_completion_tokens": 400,
+    "reasoning_effort": "low"
+  },
+  "status": 200,
+  "headers": {
+    "content-type": "application/json",
+    "date": "Fri, 18 Dec 2026 17:44:41 GMT"
+  },
+  "body": {
+    "id": "chatcmpl-894",
+    "object": "chat.completion",
+    "created": 1797615881,
+    "model": "gpt-oss:20b",
+    "system_fingerprint": "fp_ollama",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "Red  \nGreen  \nBlue",
+          "reasoning": "Answer: red, green, blue."
+        },
+        "finish_reason": "stop"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 83,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens": 23,
+      "total_tokens": 106
+    }
+  },
+  "ends": "completed",
+  "extends": [
+    "ollama-reasoning",
+    "ollama-no-logprobs"
+  ]
+}
