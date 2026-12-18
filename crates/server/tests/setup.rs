@@ -23,8 +23,8 @@ fn setup(argument: &str) -> Result<Output, Box<dyn Error>> {
 
 /// Plan items 23.20 and 23.25. `scripts/setup --check` names every tool
 /// `./check`, `scripts/build-command-image`, `wrangler dev`
-/// and `scripts/deploy` need, each with its version or `MISSING`, and exits
-/// 0 when none is missing and 1 when one is.
+/// and `scripts/deploy` need, and the git hooks a push runs, each with its
+/// version or `MISSING`, and exits 0 when none is missing and 1 when one is.
 #[test]
 fn setup_check_names_each_tool_a_machine_needs() -> TestResult {
     let ran = setup("--check")?;
@@ -42,6 +42,7 @@ fn setup_check_names_each_tool_a_machine_needs() -> TestResult {
         "curl",
         "docker",
         "docker-buildx",
+        "git hooks",
     ] {
         assert!(
             said.lines()

@@ -9,6 +9,10 @@
 # It ends by printing each tool with its version, and exits 1 naming any
 # tool still missing. It asks no question and edits no shell profile.
 #
+# It also turns on this repository's git hooks (`git config core.hooksPath
+# .githooks`, in this clone only): .githooks/pre-push runs the org spec's
+# publication check before a push.
+#
 # What it sets up is what these run:
 #
 #   ./check                       rustup and cargo, with the toolchain in
@@ -219,6 +223,14 @@ install_wrangler() {
 	fi
 }
 
+# This clone's hooks, .githooks: the publication check before a push.
+install_hooks() {
+	have git && git rev-parse --git-dir >/dev/null 2>&1 || return
+	[ "$(git config core.hooksPath)" = .githooks ] && return
+	say "installing the git hooks: git config core.hooksPath .githooks"
+	git config core.hooksPath .githooks || say "git could not set core.hooksPath"
+}
+
 # ---- what is here ------------------------------------------------------------
 
 # Whether Node is at least $NODE_LEAST.
@@ -306,6 +318,14 @@ report() {
 		row fly "MISSING"
 		missing+=(fly)
 	fi
+	if ! have git || ! git rev-parse --git-dir >/dev/null 2>&1; then
+		row "git hooks" "none: not a git clone"
+	elif [ "$(git config core.hooksPath)" = .githooks ]; then
+		row "git hooks" ".githooks (core.hooksPath)"
+	else
+		row "git hooks" "MISSING: core.hooksPath is not .githooks"
+		missing+=("git hooks")
+	fi
 	report_tool curl curl --version
 	report_tool docker docker --version
 	report_tool docker-buildx docker buildx version
@@ -337,6 +357,7 @@ if [ -z "$check_only" ]; then
 	[ "$os" = Linux ] || install_toolchain
 	install_wrangler
 	install_flyctl
+	install_hooks
 fi
 
 report

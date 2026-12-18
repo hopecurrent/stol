@@ -1,0 +1,21 @@
+#!/bin/sh
+# A push to the public GitHub org stops when the spec's sanitizer finds a
+# personal name, a machine path, or a secret. The check is the spec's
+# tools/sanitize-push.sh, the one every repo's hook runs; it finds a Python 3
+# that runs. git's arguments and standard input (the refs) pass through.
+#
+# Which spec: this repo pins the spec as its submodule `spec/`, so that copy
+# comes first, when it is checked out and its pin holds the script: it is the
+# spec this tree is built against, and a clone anywhere has it. Else the spec
+# checked out beside the main checkout, found from git's common directory, as
+# a worktree's top is deeper. Else the push stops.
+top="$(git rev-parse --show-toplevel)"
+check="$top/spec/tools/sanitize-push.sh"
+if [ ! -f "$check" ]; then
+  check="$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)/../spec/tools/sanitize-push.sh"
+fi
+if [ ! -f "$check" ]; then
+  echo "pre-push: no spec holds tools/sanitize-push.sh, neither the submodule spec/ nor one beside this repo; the sanitizer did not run" >&2
+  exit 1
+fi
+exec sh "$check" "$@"

@@ -28,7 +28,10 @@ Each crate holds one thing (decision 0034).
 ## Build and check
 
 - **`scripts/setup`** — run once on a new machine: it installs what `./check`,
-  the images and `wrangler dev` need (`--check` only says what is here).
+  the images and `wrangler dev` need, and turns on the clone's git hooks
+  (`git config core.hooksPath .githooks`): `.githooks/pre-push` runs the
+  org spec's publication check before a push (`--check` only says what is
+  here).
 - **`./check`** — fmt, clippy with the workspace's denied lints, the crates'
   documents with every link resolved, every test, and the coverage floor.
   This is what a commit passes before it is pushed. Nothing else is a gate.
