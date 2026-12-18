@@ -6,10 +6,13 @@
 //! started: it is ended at once as the case's next answer for it says. When
 //! no command waits and the host asked to be woken, the clock is set to
 //! that time and the host is woken. Nothing here chooses a way out: every
-//! move is the engine's.
+//! move is the engine's. An ask the host says to make is not made: it ends
+//! at once as the case's next answer for its model says
+//! (`STOL-ask-stand-in`).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
+use std::path::Path;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -19,14 +22,16 @@ use stol_engine::define::{Weave, write_duration};
 use stol_engine::record::Held;
 use stol_engine::step::Reason;
 use stol_engine::store::MemoryStore;
-use stol_engine::{Line, Rests, Started};
+use stol_engine::{Asked, Line, Rests, Started};
+use stol_host::ask::{Ending, Failed};
 use stol_host::event::{Kind, LOG_KEEP};
 use stol_host::host::{End, Host, Told, placed, reasons};
 use stol_host::request::Request;
 use stol_host::serve::{Served, WeaveId};
 use stol_host::threading::{Adapter, AdapterTo, Heard};
 
-use super::case::{self, Case, Expect};
+use super::ask;
+use super::case::{self, Answer, Case, Expect, listed};
 
 /// How many times a case's stol is told something, a command's ending or
 /// a wake, before the case is said not to settle: a weave may go round by
@@ -291,6 +296,8 @@ pub(super) struct Ran {
 struct Place<'a> {
     host: Host<Value, MemoryStore<Value>>,
     case: &'a Case,
+    /// The case's folder, which a recorded reply is named from.
+    folder: &'a Path,
     /// The time, in Unix milliseconds: it moves only when the host is
     /// woken.
     now: u64,
@@ -298,7 +305,10 @@ struct Place<'a> {
     wake: Option<u64>,
     /// Each command the host said to start, not yet ended.
     waiting: VecDeque<Started>,
-    /// How many times each command was called for each record's `id`.
+    /// Each ask the host said to make, not yet ended.
+    asking: VecDeque<Asked>,
+    /// How many times each command was called, and each model asked, for
+    /// each record's `id`.
     calls: BTreeMap<(String, String), usize>,
     /// Every record held, as the store last showed it.
     held: Vec<Held<Value>>,
@@ -310,7 +320,7 @@ struct Place<'a> {
     failures: Vec<String>,
 }
 
-impl Place<'_> {
+impl<'a> Place<'a> {
     /// Post `record`, with its `id` as the post's key: a record posted a
     /// second time is held once. The key is the `id` in hexadecimal, as a
     /// key holds only printable ASCII.
@@ -342,6 +352,7 @@ impl Place<'_> {
     fn heard(&mut self, sooner: Option<u64>) {
         self.wake = sooner.or(self.wake);
         self.waiting.extend(self.host.commands());
+        self.asking.extend(self.host.asks());
         // The log is the place's own: a case reads the record's.
         let _ = self.host.log();
         // The events are the stand-in's, which is told them and never run:
@@ -367,31 +378,35 @@ impl Place<'_> {
             Line::String(line) => line.clone(),
             Line::List(line) => line.join(" "),
         };
-        let case = self.case;
-        let answer = case::id(&started.record)
-            .ok_or_else(|| format!("`{command}` was called for a record with no `id`"))
-            .and_then(|id| {
-                let calls = self.calls.entry((command.clone(), id.clone())).or_default();
-                *calls += 1;
-                let of = case.answers.get(&command).and_then(|of| of.get(&id));
-                of.and_then(|answers| answers.get(*calls - 1))
-                    .ok_or_else(|| {
-                        format!("the case has no answer {calls} of `{command}` for the record {id}")
-                    })
+        let answer = self
+            .next_answer(
+                &command,
+                &started.record,
+                &format!("`{command}` was called"),
+            )
+            .and_then(|answer| {
+                let keys = answer.ask_keys();
+                if keys.is_empty() {
+                    return Ok(answer);
+                }
+                Err(format!(
+                    "the answer for `{command}` writes {}, which only an answer for an ask writes",
+                    listed(&keys)
+                ))
             });
         let ran = match answer {
             Ok(answer) => {
-                for posted in &answer.post {
+                for posted in answer.post.iter().flatten() {
                     self.post(posted);
                 }
                 let mut printed = started.record.clone();
-                if let Some(record) = printed.as_object_mut() {
-                    record.extend(answer.set.clone());
+                if let (Some(record), Some(set)) = (printed.as_object_mut(), &answer.set) {
+                    record.extend(set.clone());
                 }
                 stol_host::host::Ran {
-                    end: End::Status(answer.exit),
+                    end: End::Status(answer.exit.unwrap_or_default()),
                     stdout: printed.to_string().into_bytes(),
-                    stderr: answer.stderr.clone().into_bytes(),
+                    stderr: answer.stderr.clone().unwrap_or_default().into_bytes(),
                     timed_out: false,
                 }
             }
@@ -410,12 +425,75 @@ impl Place<'_> {
         self.heard(wake);
     }
 
-    /// Go on until no command waits and the host asks for no wake; or say
-    /// that the case did not settle.
+    /// The case's next answer of `name`, a command or a model, for
+    /// `record`, counting the call; or why there is none, after `called`.
+    fn next_answer(
+        &mut self,
+        name: &str,
+        record: &Value,
+        called: &str,
+    ) -> Result<&'a Answer, String> {
+        let case = self.case;
+        let id = case::id(record).ok_or_else(|| format!("{called} for a record with no `id`"))?;
+        let calls = self
+            .calls
+            .entry((name.to_string(), id.clone()))
+            .or_default();
+        *calls += 1;
+        let of = case.answers.get(name).and_then(|of| of.get(&id));
+        of.and_then(|answers| answers.get(*calls - 1))
+            .ok_or_else(|| {
+                format!("the case has no answer {calls} of `{name}` for the record {id}")
+            })
+    }
+
+    /// **`STOL-ask-stand-in`.** End the ask `asked` names as the case's next
+    /// answer for its model says. An ask with no answer left, or whose
+    /// answer cannot be told, ends `unanswered`, and the case says why.
+    fn end_ask(&mut self, asked: &Asked) {
+        let model = asked.ask.model.clone();
+        let folder = self.folder;
+        let ending = self
+            .next_answer(
+                &model,
+                &asked.record,
+                &format!("the model `{model}` was asked"),
+            )
+            .and_then(|answer| {
+                let keys = answer.command_keys();
+                if !keys.is_empty() {
+                    return Err(format!(
+                        "the answer for the ask of `{model}` writes {}, which only an answer for a \
+                         command writes",
+                        listed(&keys)
+                    ));
+                }
+                ask::ending(&asked.ask, answer, folder, self.now)
+            });
+        let ending = ending.unwrap_or_else(|why| {
+            self.failures.push(why);
+            Ending::Failed {
+                failed: Failed::Unanswered,
+                status: None,
+                wait: None,
+                log: Map::new(),
+            }
+        });
+        // The store in memory keeps every ending.
+        let (_, wake) = self
+            .host
+            .command_ended(asked.number, &ending.ran(), self.now);
+        self.heard(wake);
+    }
+
+    /// Go on until no command or ask waits and the host asks for no wake;
+    /// or say that the case did not settle.
     fn settle(&mut self) {
         for _ in 0..STEPS {
             if let Some(started) = self.waiting.pop_front() {
                 self.end(&started);
+            } else if let Some(asked) = self.asking.pop_front() {
+                self.end_ask(&asked);
             } else if let Some(at) = self.wake.take() {
                 self.now = self.now.max(at);
                 let next = self.host.alarm(self.now);
@@ -443,9 +521,15 @@ fn stand_in(said: &[&str]) -> Adapter {
     }
 }
 
-/// Run `case` on a stol of `weave`, whose name is `name` and whose file
-/// says `text`; or why the weave makes no stol.
-pub(super) fn run(weave: &Weave, name: &str, text: &str, case: &Case) -> Result<Ran, String> {
+/// Run `case`, whose file is in `folder`, on a stol of `weave`, whose name
+/// is `name` and whose file says `text`; or why the weave makes no stol.
+pub(super) fn run(
+    weave: &Weave,
+    name: &str,
+    text: &str,
+    case: &Case,
+    folder: &Path,
+) -> Result<Ran, String> {
     let parts = weave.clone().parts::<Value, ()>(name).map_err(reasons)?;
     let told = Told {
         weave: WeaveId::of(name, text.as_bytes()),
@@ -459,9 +543,11 @@ pub(super) fn run(weave: &Weave, name: &str, text: &str, case: &Case) -> Result<
     let mut place = Place {
         host,
         case,
+        folder,
         now: 0,
         wake: None,
         waiting: VecDeque::new(),
+        asking: VecDeque::new(),
         calls: BTreeMap::new(),
         held: Vec::new(),
         gone: Vec::new(),

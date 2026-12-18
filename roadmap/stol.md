@@ -1424,10 +1424,11 @@ the line.
   warning for a model with no token cap, or, for an `ollama` model, one whose cap is only
   `max_completion_tokens` (0059, point 12, as corrected). `--json` says the same as data.
   Brief: `design/work/40.18-check-says-what-a-weave-reaches.md`. Blocked by 40.17. Size XS.
-- [ ] **40.19** — `stol test` stands in for an ask: `reply` and `usage`; `ended`, `status` and
+- [x] **40.19** — `stol test` stands in for an ask: `reply` and `usage`; `ended`, `status` and
   `wait`, any of the nine words; or `recorded`, a file read through 40.10 (0059, point 18). The
   keys of a command's answer refused for an ask, and the other way round; an ask with no answer
-  left ends `unanswered`, and the case says so. Blocked by 40.3 and 40.10. Size XS.
+  left ends `unanswered`, and the case says so. Brief:
+  `design/work/40.19-stol-test-stands-in-for-an-ask.md`. Blocked by 40.3 and 40.10. Size XS.
 - [ ] **40.20** — The schemas: `schema/weavecode.schema.json` takes `ask` and `reaches`,
   `schema/threading.schema.json` takes `models` with `service` and `body`, and
   `schema/case.schema.json` takes the answer for an ask, `recorded` among it, with examples the
