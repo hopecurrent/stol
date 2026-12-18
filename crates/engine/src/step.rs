@@ -70,7 +70,51 @@ pub struct Ended {
     /// What the host says of how the command ended, for the record's log:
     /// nothing of it moves a record.
     pub ending: Ending,
+    /// Why the command failed, as the host read it from how it ended
+    /// (`STOL-ended`); read only when `exited` is failed.
+    pub cause: Cause,
 }
+
+/// **`STOL-ended`.** Why a command failed, as the host reads it from how
+/// the command ended: one word, shown to the ways out of its state under
+/// `ended` for the one try after it ended (decision 0060). The engine says
+/// the fifth, `malformed`, itself: only it reads what a `take` or a `query`
+/// printed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Cause {
+    /// Any other end: a status that is not 0, or a signal stol did not
+    /// send. `exited`.
+    #[default]
+    Exited,
+    /// It was still running at its limit, and the host ended it. `timeout`,
+    /// an ask's word with the same meaning.
+    Timeout,
+    /// It could not be started, or the place lost it before its end.
+    /// `unstarted`.
+    Unstarted,
+    /// Its host stopped while it ran, and the host started next ended it
+    /// (`STOL-restart`). `restarted`, which an ask cut off the same way
+    /// says too.
+    Restarted,
+}
+
+impl Cause {
+    /// The word the ways out read under `ended`.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Exited => "exited",
+            Self::Timeout => "timeout",
+            Self::Unstarted => "unstarted",
+            Self::Restarted => "restarted",
+        }
+    }
+}
+
+/// **`STOL-ended`.** The word for a command that exited 0 but whose `take`
+/// or `query` printed what stol cannot read; an ask's word with the same
+/// meaning.
+const MALFORMED: &str = "malformed";
 
 /// What a host says of how a command ended, for the record's log
 /// (decisions 0024 and 0025, point 5). The engine has no stderr and keeps
@@ -436,6 +480,14 @@ where
     /// JSON object, is shown to the ways out for this one try, as what a
     /// `query` brought back is, and is then gone.
     ///
+    /// **`STOL-ended`.** A command that failed shows its ways out, for this
+    /// one try and as a `query`'s is, one object, `{"ended": word}`: the
+    /// word of the [`Cause`] the host said, or `malformed` when it exited 0
+    /// and its `take` or `query` printed what this stol cannot read. A
+    /// failed `query` shows only that. An ask its host stopped while it
+    /// waited shows `restarted` in place of what it printed (decision
+    /// 0060).
+    ///
     /// **`STOL-gone`.** A record told its command ended, that takes no way
     /// out, has nowhere to go: no way out is written for that ending, or
     /// none written is open (decision 0018 point 10). It is let go from
@@ -574,6 +626,8 @@ where
             // What a `query` brought back, or what a failed ask said, for
             // this one try only.
             let mut brought = None;
+            // **`STOL-ended`.** Why a command failed, for this one try only.
+            let mut ended = None;
             if exited == Exited::Completed {
                 match verb {
                     Some(Verb::Take) => match taken(&end.printed) {
@@ -581,11 +635,11 @@ where
                             held.record = record;
                             replaced = true;
                         }
-                        None => exited = Exited::Failed,
+                        None => (exited, ended) = (Exited::Failed, Some(MALFORMED)),
                     },
                     Some(Verb::Query) => match came_back(&end.printed) {
                         Some(json) => brought = Some(json),
-                        None => exited = Exited::Failed,
+                        None => (exited, ended) = (Exited::Failed, Some(MALFORMED)),
                     },
                     None if asks => {
                         match answered(&held, &end.printed).map_err(StepError::Unwritable)? {
@@ -598,10 +652,17 @@ where
                     }
                     Some(Verb::Run) | None => {}
                 }
-            } else if asks {
+            } else if asks && end.cause != Cause::Restarted {
                 // **`STOL-ask-ends`.** How an ask failed is shown to the ways
                 // out as what a `query` brought back is, and kept nowhere.
                 brought = came_back(&end.printed);
+            } else {
+                // A command that failed, or an ask its host stopped while it
+                // waited, which says `restarted` as a command does.
+                ended = Some(end.cause.word());
+            }
+            if let Some(word) = ended {
+                brought = Some(serde_json::json!({ "ended": word }));
             }
             let mut step = step_after(&stol, held, exited, brought.as_ref(), now)
                 .map_err(StepError::Unwritable)?;

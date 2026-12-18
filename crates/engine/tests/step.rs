@@ -592,6 +592,7 @@ fn stol_exit_step_shows_each_ended_command_to_its_stay_only() -> TestResult {
         exited,
         printed: Vec::new(),
         ending: stol_engine::step::Ending::default(),
+        cause: stol_engine::Cause::default(),
     };
     let second = engine.step(
         &[posted()],
@@ -680,6 +681,7 @@ fn stol_step_a_record_of_no_field_is_placed_and_moved_by_after_and_by_an_ending(
         exited: Exited::Completed,
         printed: Vec::new(),
         ending: stol_engine::step::Ending::default(),
+        cause: stol_engine::Cause::default(),
     };
     engine.step(&[], &[ended], 1_060)?;
     assert_eq!(record(&engine, id), stands("done"));

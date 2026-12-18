@@ -520,6 +520,7 @@ fn ended(number: u64, exited: Exited) -> Ended {
         exited,
         printed: Vec::new(),
         ending: stol_engine::step::Ending::default(),
+        cause: stol_engine::Cause::default(),
     }
 }
 

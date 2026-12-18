@@ -1322,6 +1322,7 @@ fn stepped(json: &str) -> Result<Vec<Stepped>, Box<dyn Error>> {
         exited,
         printed: Vec::new(),
         ending: stol_engine::step::Ending::default(),
+        cause: stol_engine::Cause::default(),
     };
     Ok(vec![
         engine.step(
@@ -1508,6 +1509,7 @@ fn one_record_stepped(json: &str) -> Result<Vec<Stepped>, Box<dyn Error>> {
         exited: Exited::Completed,
         printed: printed.to_string().into_bytes(),
         ending: stol_engine::step::Ending::default(),
+        cause: stol_engine::Cause::default(),
     };
     let mut steps = vec![
         engine.step(&[Arrival::handed(json!({ "title": "x" }))], &[], 0)?,
