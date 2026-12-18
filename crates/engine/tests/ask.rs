@@ -26,6 +26,7 @@ fn ended(word: &str) -> Expr {
 #[rustfmt::skip]
 fn drafts() -> Weave {
     Weave::new()
+        .reaches(["writer"])
         .start("drafting")
         .state("drafting")
             .ask("writer", Question::prompt_after("brief", "idea"), "draft")
@@ -113,6 +114,7 @@ fn stol_ask_the_weave_writes_the_ask_as_decision_0058_does() -> TestResult {
 fn stol_ask_an_ask_of_messages_is_written_with_messages() -> TestResult {
     #[rustfmt::skip]
     let weave: Weave = Weave::new()
+        .reaches(["writer"])
         .start("chatting")
         .state("chatting")
             .ask("writer", Question::messages("chat"), "reply")

@@ -365,6 +365,10 @@ pub struct Weave {
     commands: Vec<Command>,
     /// **`STOL-ask`.** Each state's ask, in the order written.
     asks: Vec<Ask>,
+    /// **`STOL-reaches`.** The models the weave reaches, by name, as
+    /// `reaches.models` at its top lists them; `None` when it writes no
+    /// `reaches` (decision 0058, point 17).
+    reaches: Option<Vec<String>>,
     /// Each name the weave may say and the fields it is said with, as
     /// `says` at its top defines them; `trace` the fields of the six
     /// (decision 0046).
@@ -400,7 +404,7 @@ impl Weave {
     /// What is wrong with the document and where: JSON that does not parse,
     /// no `"weavecode": 0.1`, a key the document does not know, a way out with
     /// two conditions, a state with two commands or two calls, an ask that
-    /// is not one, a command that is not a
+    /// is not one, a `reaches` with a key other than `models`, a command that is not a
     /// string or a list of strings, a length of time that is not one.
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
         serde_json::from_str(json)
@@ -436,6 +440,22 @@ impl Weave {
         let fields = fields.into_iter().map(Into::into).collect();
         self.says.insert(name.into(), fields);
         self
+    }
+
+    /// **`STOL-reaches`.** `"reaches": { "models": models }` at the top:
+    /// the models the weave asks, by the names the threading binds
+    /// (decision 0058, point 17). Said twice, the last stands.
+    #[must_use]
+    pub fn reaches<M: Into<String>>(mut self, models: impl IntoIterator<Item = M>) -> Self {
+        self.reaches = Some(models.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// **`STOL-reaches`.** The models the weave reaches, as
+    /// `reaches.models` lists them; `None` when it writes no `reaches`.
+    #[must_use]
+    pub fn reached(&self) -> Option<&[String]> {
+        self.reaches.as_deref()
     }
 
     /// Each name the weave may say, and the fields it is said with, as
@@ -509,7 +529,8 @@ impl Weave {
     /// then each way out written after an unconditioned one of its state,
     /// in the order written, ways out after a command aside; then each way
     /// out that says a name `says` does not define; then each state that
-    /// says `rests` beside a call (**`STOL-rests`**); then a start
+    /// says `rests` beside a call (**`STOL-rests`**); then each ask of a
+    /// model `reaches` does not list (**`STOL-reaches`**); then a start
     /// that is not a state the weave opens or a way out goes to. When
     /// there is any of these, the faults of the table and the commands
     /// follow them, as [`Stol::new`](crate::construct::Stol::new) says them,
@@ -731,6 +752,18 @@ impl Weave {
                 errors.push(ConstructionError::RestsBesideCall {
                     state: (*state).clone(),
                     rests,
+                });
+            }
+        }
+
+        // **`STOL-reaches`.** An ask names only a model `reaches.models`
+        // lists (decision 0058, point 18).
+        let reached = self.reaches.as_deref().unwrap_or_default();
+        for ask in &self.asks {
+            if !reached.contains(&ask.model) {
+                errors.push(ConstructionError::AskNotReached {
+                    state: ask.state.clone(),
+                    model: ask.model.clone(),
                 });
             }
         }
