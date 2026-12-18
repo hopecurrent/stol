@@ -5,6 +5,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+# `cargo run` starts stol, beside the tests' stand-in.
+default-run = "stol"
 
 [lints]
 workspace = true
@@ -19,11 +21,17 @@ serde_json = { workspace = true }
 tokio = { workspace = true }
 axum = { workspace = true }
 clap = { workspace = true }
-nix = { workspace = true }
 layout-rs = { workspace = true }
 reqwest = { workspace = true }
 lsp-server = { workspace = true }
 lsp-types = { workspace = true }
+
+# What differs by system is behind `src/system` (decision 0054).
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+process-wrap = { workspace = true }
 
 [dev-dependencies]
 # Holds schema/*.schema.json to what stol reads (tests/schema.rs), as an
@@ -33,3 +41,15 @@ jsonschema = { version = "0.65", default-features = false }
 [[bin]]
 name = "stol"
 path = "src/main.rs"
+
+# The stand-in a test puts on a PATH in place of a program stol finds by
+# its name, as `docker` (crates/server/tests/support/program.rs, `on_path`).
+# Test code, beside the tests that use it: never released, as a release,
+# the host image and the README each build `--bin stol` alone. Cargo gives a
+# test the path of a binary target of its own package only, so it is one;
+# `cargo install` of this package would install it too (finding 168).
+[[bin]]
+name = "stand-in"
+path = "tests/support/stand-in.rs"
+test = false
+doc = false

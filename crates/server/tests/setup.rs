@@ -6,15 +6,19 @@
 //! nothing, so they run anywhere bash does, CI included, whatever is
 //! installed there.
 
+#[path = "support/program.rs"]
+mod program;
+
 use std::error::Error;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Output;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
+/// `scripts/setup <argument>`, run by its name as a person runs it.
 fn setup(argument: &str) -> Result<Output, Box<dyn Error>> {
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/setup");
-    Ok(Command::new("bash").arg(script).arg(argument).output()?)
+    Ok(program::by_name(script).arg(argument).output()?)
 }
 
 /// Plan items 23.20 and 23.25. `scripts/setup --check` names every tool

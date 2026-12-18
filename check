@@ -1,24 +1,70 @@
 #!/bin/sh
 # ./check — what every commit passes before it is pushed.
 #
-# Runs the tests once, inside the coverage measurement, so the count and the
-# floor cannot disagree.
+#   ./check             every part, in the order below: the gate
+#   ./check <part>...   only the parts named, in the same order
+#
+#   fmt      the code is formatted as rustfmt writes it
+#   clippy   clippy, with the workspace's denied lints
+#   doc      the documents of the crates build, every link resolved
+#   wasm     the core, the engine and the Worker build for WebAssembly
+#   test     every test, once, inside the coverage measurement, so the
+#            count and the floor cannot disagree
+#
+# The same script runs on every system, under Git's `sh` on Windows. The
+# pipeline runs every part on Linux and, on another system, the parts whose
+# answer depends on the system it runs on (.github/workflows/check.yml).
+#
+# The coverage floor is measured on each system it runs on, over the code
+# compiled there: a file that only one system compiles is measured only
+# there.
 set -eu
 cd "$(dirname "$0")"
 
-echo "== fmt"
-cargo fmt --all --check
+all="fmt clippy doc wasm test"
+parts=${*:-$all}
+for part in $parts; do
+    case " $all " in
+    *" $part "*) ;;
+    *)
+        echo "check: no part \"$part\"; the parts are: $all" >&2
+        exit 2
+        ;;
+    esac
+done
+runs() {
+    case " $parts " in
+    *" $1 "*) return 0 ;;
+    *) return 1 ;;
+    esac
+}
 
-echo "== clippy, with the workspace's denied lints"
-cargo clippy --workspace --all-targets -- -D warnings
+if runs fmt; then
+    echo "== fmt"
+    cargo fmt --all --check
+fi
 
-echo "== the documents of the crates build, every link resolved (finding 137)"
-RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --workspace
+if runs clippy; then
+    echo "== clippy, with the workspace's denied lints"
+    cargo clippy --workspace --all-targets -- -D warnings
+fi
 
-echo "== stol-core builds for WebAssembly"
-cargo check -p stol-core --target wasm32-unknown-unknown
-cargo check -p stol-engine --target wasm32-unknown-unknown
-cargo check -p stol-worker --target wasm32-unknown-unknown
+if runs doc; then
+    echo "== the documents of the crates build, every link resolved (finding 137)"
+    RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --workspace
+fi
 
-echo "== tests and coverage"
-cargo llvm-cov --workspace --fail-under-lines "${COVERAGE_FLOOR:-93}" --summary-only
+if runs wasm; then
+    echo "== stol-core builds for WebAssembly"
+    cargo check -p stol-core --target wasm32-unknown-unknown
+    cargo check -p stol-engine --target wasm32-unknown-unknown
+    cargo check -p stol-worker --target wasm32-unknown-unknown
+fi
+
+if runs test; then
+    echo "== tests and coverage"
+    # --no-fail-fast: every test program runs, so one run names every test
+    # that fails, not only those of the first program with one. A failed
+    # test still fails the part, before any coverage is reported.
+    cargo llvm-cov --workspace --no-fail-fast --fail-under-lines "${COVERAGE_FLOOR:-93}" --summary-only
+fi

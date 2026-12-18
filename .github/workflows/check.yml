@@ -1,5 +1,6 @@
-# Runs ./check — the one gate a commit passes — without a human.
-# The required status on main is this job's name: `check`.
+# Runs ./check — the one gate a commit passes — without a human, on every
+# system stol is built for (decision 0054, point 8).
+# The required status on main is the last job's name: `check`.
 name: check
 
 on:
@@ -16,9 +17,42 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  system:
+    name: check on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      # Each system says its own answer, whatever another's is.
+      fail-fast: false
+      matrix:
+        include:
+          # Every part of ./check.
+          - runner: ubuntu-latest
+            parts: ''
+          # The parts whose answer depends on the system: clippy and the
+          # documents read the code compiled for it, and the tests run there.
+          # Formatting and the WebAssembly builds are the same on every
+          # system and run once, on Linux. The coverage floor is held here
+          # too, over the code Windows compiles: the files a system alone
+          # compiles (crates/server/src/system) are measured only on it, so
+          # a floor held on one system would never see the other's.
+          - runner: windows-latest
+            parts: clippy doc test
+          # The tests alone. macOS compiles what Linux does (cfg(unix): no
+          # source names a system finer than that), so clippy and the
+          # documents say there what they say on Linux. What differs is how
+          # the code runs: the BSD tools a test's script calls, a file system
+          # that ignores case, /tmp a link to /private/tmp, and the locks.
+          # stol is released for macOS, so its tests run there. The coverage
+          # floor is held here too; the tests that need docker skip, as the
+          # runner has none. On a private repository its minutes count ten
+          # times Linux's; to drop it, remove these lines.
+          - runner: macos-latest
+            parts: test
+    defaults:
+      run:
+        # Git's bash on Windows: ./check is one script for every system.
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -29,4 +63,23 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-llvm-cov
-      - run: ./check
+      - env:
+          PARTS: ${{ matrix.parts }}
+        run: |
+          # $PARTS is split into the parts' names; empty, it names them all.
+          # shellcheck disable=SC2086
+          ./check $PARTS
+
+  check:
+    # The one status main requires: it passes only when every system did.
+    if: always()
+    needs: system
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every system passed
+        env:
+          RESULT: ${{ needs.system.result }}
+        run: |
+          echo "the check on every system: $RESULT"
+          test "$RESULT" = success

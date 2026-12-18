@@ -39,9 +39,9 @@ use clap::{Parser, Subcommand};
 use stol_engine::define::write_duration;
 // `svg` is here for `dash`, which reaches it as `super::svg`.
 use stol_server::graph::{Format, svg};
+use stol_server::system::told_to_stop;
 use stol_server::threading::{self, Threading, WrittenLeaf};
 use stol_server::{check, command, graph, test};
-use tokio::signal::unix::{SignalKind, signal};
 
 mod dash;
 mod lsp;
@@ -303,28 +303,6 @@ fn main() -> ExitCode {
                 }
             }
         }
-    }
-}
-
-/// Resolves when the process is told to stop: an interrupt, as Ctrl-C
-/// sends, or a request to terminate.
-///
-/// A command the host runs is in a process group of its own, so neither
-/// signal reaches it by itself. The host stops when this resolves, and a
-/// host that stops kills what it was running.
-async fn told_to_stop() {
-    let terminated = async {
-        match signal(SignalKind::terminate()) {
-            Ok(mut terminate) => {
-                terminate.recv().await;
-            }
-            // With no way to hear it, only the interrupt stops the host.
-            Err(_) => std::future::pending().await,
-        }
-    };
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {}
-        () = terminated => {}
     }
 }
 

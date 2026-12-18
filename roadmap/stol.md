@@ -1268,6 +1268,22 @@ Each item is its own pull request, with the test that failed before it.
 | 38.5 | A store that fails at a wake is said, and tried again less and less often | XS | ready | — | — |
 | 38.6 | The line that says a record is gone names the record | XXS | ready | — | — |
 
+## 39. A stol on every system (three items)
+
+Decision 0054. stol is written so that what differs between Unix and Windows is in one module,
+and then it runs on Windows. Plan dated 2026-12-17.
+
+- [ ] **39.1** — `crates/server/src/system` holds the tree of processes, whether a file can be
+  run, the program that runs a line, and the wait until the program is asked to stop; Unix is
+  moved behind it unchanged, and Windows is written. Brief:
+  `design/work/39.1-the-system-seam.md`. Size M.
+- [ ] **39.2** — The tests make a program through one helper, with no mode and no `#!` written
+  in a test; the four things of `system` have tests that run on each system; a test fails on a
+  system's name outside `system` (decision 0054, point 7). Blocked by 39.1. Size M.
+- [ ] **39.3** — The pipeline runs the tests on Windows; `./check` passes there under Git's
+  `sh`; a release carries `x86_64-pc-windows-msvc` (decision 0054, point 8). Blocked by 39.2.
+  Size S.
+
 ## Dependency graph
 
 ```

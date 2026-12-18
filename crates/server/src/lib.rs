@@ -18,6 +18,8 @@
 //!   threading's adapters it names.
 //! - [`check`] and [`graph`]: the commands `stol check` and `stol graph`.
 //! - [`mod@test`]: the command `stol test`: a weave's cases, run in process.
+//! - [`system`]: what differs by system, and the one module that names one
+//!   (decision 0054).
 //!
 //! `main.rs` reads the command line and calls one of these; `lsp.rs` and
 //! `dash.rs`, `stol lsp` and `stol dash`, are modules of the binary.
@@ -29,5 +31,6 @@ pub mod graph;
 pub mod http;
 pub mod journal;
 pub mod stol;
+pub mod system;
 pub mod test;
 pub mod threading;
