@@ -1365,11 +1365,12 @@ the line.
   refused; a key's variable that is not set stops the start. In
   `crates/host/src/threading.rs`. Brief: `design/work/40.5-a-threadings-models.md`. Blocked by
   40.1. Size XS.
-- [ ] **40.6** — The request, with no IO: `POST` to the model's address, `Content-Type`, and
+- [x] **40.6** — The request, with no IO: `POST` to the model's address, `Content-Type`, and
   `Authorization` only with a key; the body `model`, `messages` from the record, and
   `"stream": false`, with `body` laid over as a merge patch; or `unasked` when the record lacks
   the fields (0058, points 5 and 6; 0059, points 9 and 19). In
-  `crates/host/src/ask/request.rs`. Blocked by 40.1. Size XS.
+  `crates/host/src/ask/request.rs`. Brief: `design/work/40.6-the-request.md`. Blocked by 40.1.
+  Size XS.
 - [ ] **40.7** — The reading of a 2xx body: the text, `finish_reason`, `refusal`, an empty
   text, an `error` object in a 200, reasoning never read, `choices` empty or absent, and what the
   log keeps (0059, points 3, 5, 6, 7 and 13). Tested on written bodies and on every
