@@ -63,5 +63,8 @@ fi
 
 if runs test; then
     echo "== tests and coverage"
-    cargo llvm-cov --workspace --fail-under-lines "${COVERAGE_FLOOR:-93}" --summary-only
+    # --no-fail-fast: every test program runs, so one run names every test
+    # that fails, not only those of the first program with one. A failed
+    # test still fails the part, before any coverage is reported.
+    cargo llvm-cov --workspace --no-fail-fast --fail-under-lines "${COVERAGE_FLOOR:-93}" --summary-only
 fi
