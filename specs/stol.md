@@ -389,7 +389,8 @@ command: once the record has left that stay, the exit is shown to nothing.
 **`STOL-restart`.** A command that was running when its host stopped MUST NOT
 be run again when a host starts over the same store. That host MUST say the
 command ended, failed, so that its record takes the way out written for that
-ending, or is gone (`STOL-gone`).
+ending, or is gone (`STOL-gone`). An ask a record was waiting on when its host
+stopped MUST end `unanswered` in the same way, and MUST NOT be asked again.
 
 **`STOL-stop-with-stdin`.** A stol started with `--stop-with-stdin` MUST
 stop when its standard input closes, as it stops at a request to terminate:

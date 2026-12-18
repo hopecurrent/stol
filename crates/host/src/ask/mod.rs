@@ -27,6 +27,7 @@ mod status;
 mod wait;
 
 pub use ending::BODY_MOST;
+pub(crate) use request::request;
 
 /// **`STOL-ask-body`.** The service a threading says a model is, under its
 /// `service`: it turns on that service's extensions and nothing more

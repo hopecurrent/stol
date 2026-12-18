@@ -480,9 +480,7 @@ impl<'a> Place<'a> {
             }
         });
         // The store in memory keeps every ending.
-        let (_, wake) = self
-            .host
-            .command_ended(asked.number, &ending.ran(), self.now);
+        let (_, wake) = self.host.ask_ended(asked.number, &ending, self.now);
         self.heard(wake);
     }
 

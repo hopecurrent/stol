@@ -1404,11 +1404,12 @@ the line.
 - [x] **40.13** — `stol graph` draws a state that asks with `ask <model>` under its name, in
   each format. Brief: `design/work/40.13-graph-draws-a-state-that-asks.md`. Blocked by 40.2.
   Size XXS.
-- [ ] **40.14** — The host hands out each request to make, as it hands out each command to
+- [x] **40.14** — The host hands out each request to make, as it hands out each command to
   start, and hears what came back, which 40.10 makes an ending for the engine; the events
   `started` and `ended`, and the log keeps what 40.10 kept (0059, point 13); a host started
-  again ends an ask that was waiting as `unanswered`. In `crates/host/src/host.rs`. Blocked by
-  40.3, 40.5, 40.6 and 40.10. Size XS.
+  again ends an ask that was waiting as `unanswered`. In `crates/host/src/host.rs`. Brief:
+  `design/work/40.14-the-host-hands-out-each-request.md`. Blocked by 40.3, 40.5, 40.6 and
+  40.10. Size XS.
 - [ ] **40.15** — The laptop sends the request: one `POST`, no redirect followed, at most the
   model's limit, the reply read to 1 MiB, the status, the headers and the body said back; with
   or without an `image`. In `crates/server/src/stol.rs` and a new `crates/server/src/ask.rs`.

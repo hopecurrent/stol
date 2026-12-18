@@ -66,6 +66,24 @@
 //! its log, the end of a command's standard error and a line for each
 //! record that is gone, the host says ([`Host::log`]).
 //!
+//! **A state's ask** (`STOL-ask`, decisions 0058 and 0059). A step also
+//! returns the asks it made, each with its number. A place that sends them
+//! asks for each request to send ([`Host::requests`]), which the host makes
+//! from the model the threading binds ([`Host::with_models`]) and the
+//! record, and hears what came back with the ask's number
+//! ([`Host::answered`]): the host reads it into an ending by decision
+//! 0059's table and tells the engine as a command's ending is told. A
+//! record that lacks what its ask reads is asked nothing: its ask ends
+//! `unasked` at the next wake, which the host asks for at once. A place
+//! that stands in for a model hands the asks out ([`Host::asks`]) and says
+//! how each ended ([`Host::ask_ended`]). An ask is said as a command is:
+//! the events `started` and `ended`, as `ask <model>`; the answer's status
+//! where an exit status is, and what the log keeps of the answer, one JSON
+//! object, where a command's stderr is (decision 0058, point 12; decision
+//! 0059, point 13). The address and the key are never said (decision
+//! 0031). A host started again ends each ask a record was waiting on as
+//! `unanswered` (`STOL-restart`, decision 0053).
+//!
 //! **The events** (decision 0025, points 1 and 2). Each of the six events
 //! ([`crate::event`]) is written as a CloudEvent, and for each the host
 //! says which of the threading's adapters take its type
@@ -77,18 +95,20 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
 use stol_core::StolManifest;
 use stol_engine::construct::{Stol, StolParts};
 use stol_engine::step::{Ending, no_such_state};
 use stol_engine::{
-    Arrival, Asked, Ended, Engine, Held, Line, Outcome, Started, StepError, Stepped,
+    Arrival, Ask, Asked, Ended, Engine, Held, Line, Outcome, Started, StepError, Stepped,
 };
 
 use crate::Keep;
+use crate::ask::{self, Answer, Failed};
 use crate::event::{self, Event};
 use crate::request::{Request, Response, Route, route};
 use crate::serve::{self, Exit, Reply, STDERR_TAIL, SubmitError, WeaveId};
-use crate::threading::{Adapter, CHALLENGE, RETRY_MS, Token, allows};
+use crate::threading::{Adapter, CHALLENGE, RETRY_MS, SettledModel, Token, allows};
 
 /// What a host is told when it starts, beside its stol and its store. All
 /// of it is data.
@@ -272,6 +292,35 @@ struct Running {
     began: u64,
 }
 
+/// An ask made and not yet ended, as its ending is said: the record's ID,
+/// its state, the ask, and when it was made.
+#[derive(Debug, Clone)]
+struct Asking {
+    id: String,
+    from: String,
+    ask: Ask,
+    began: u64,
+}
+
+/// An ending the host owes: a command's, as a place said it, or an ask's,
+/// as the host read it, with the status of the answer that came, when one
+/// did.
+#[derive(Debug, Clone)]
+enum Owed {
+    Command(Ran),
+    Ask(ask::Ending, Option<u16>),
+}
+
+/// **`STOL-restart`.** How an ask ended whose host stopped while it waited:
+/// no answer came (decision 0059, the table's third row; decision 0053).
+fn cut_off(ask: &Ask) -> ask::Ending {
+    let none = Answer::NoneCame {
+        why: "the host stopped while it waited".to_string(),
+        limit_passed: false,
+    };
+    ask::Ending::of(ask, None, &none, 0)
+}
+
 /// A stol, hosted: its engine over a store, and what the host has said and
 /// not yet been asked for.
 pub struct Host<R, S> {
@@ -295,6 +344,11 @@ pub struct Host<R, S> {
     /// The asks to make that have not been asked for yet: one for each a
     /// step made (`STOL-ask`).
     asks: Vec<Asked>,
+    /// Each model the threading binds, by its name, as a host asks it.
+    models: BTreeMap<String, SettledModel>,
+    /// Each ask made and not yet ended, by its number: what its ending is
+    /// read and said with.
+    asking: BTreeMap<u64, Asking>,
     /// The commands to stop that have not been asked for yet, each by its
     /// number: one for each record deleted while its command ran.
     stops: Vec<u64>,
@@ -310,7 +364,7 @@ pub struct Host<R, S> {
     running: BTreeMap<u64, Running>,
     /// Each ending the store could not keep, and each the host before this
     /// one never said, by its command's number, to say at the next wake.
-    owed: BTreeMap<u64, Ran>,
+    owed: BTreeMap<u64, Owed>,
     /// The time to say the endings owed at: a second after the last was not
     /// kept, or at once for those of the host before this one.
     again: Option<u64>,
@@ -331,20 +385,27 @@ where
     /// stopped. That command is not run again and no place will say how it
     /// ended, so the host owes its ending, failed, and says it at its first
     /// wake, which it asks for at once ([`Host::sooner`]; decision 0053).
+    /// So is one held with an ask's number: no answer to it will come, and
+    /// it ends `unanswered` (decision 0059, the table's third row).
     ///
     /// # Errors
     ///
     /// When the store cannot be read.
     pub fn new(stol: Stol<R>, store: S, told: Told) -> Result<Self, S::Error> {
         let mut running = BTreeMap::new();
-        // A stol with no command started none: its store is not read.
-        let held = if stol.commands().is_empty() {
+        let mut asking = BTreeMap::new();
+        // A stol with no command and no ask started none: its store is not
+        // read.
+        let held = if stol.commands().is_empty() && stol.asks().is_empty() {
             Vec::new()
         } else {
             store.every_held()?
         };
         for held in held {
-            if let (Some(number), Some(command)) = (held.command, stol.command(&held.state)) {
+            let Some(number) = held.command else {
+                continue;
+            };
+            if let Some(command) = stol.command(&held.state) {
                 let one = Running {
                     id: held.id,
                     from: held.state,
@@ -352,9 +413,23 @@ where
                     began: held.since,
                 };
                 running.insert(number, one);
+            } else if let Some(ask) = stol.ask(&held.state) {
+                let one = Asking {
+                    id: held.id,
+                    from: held.state,
+                    ask: ask.clone(),
+                    began: held.since,
+                };
+                asking.insert(number, one);
             }
         }
-        let owed: BTreeMap<u64, Ran> = running.keys().map(|of| (*of, Ran::cut_off())).collect();
+        let commands = running
+            .keys()
+            .map(|of| (*of, Owed::Command(Ran::cut_off())));
+        let asks = asking
+            .iter()
+            .map(|(of, asking)| (*of, Owed::Ask(cut_off(&asking.ask), None)));
+        let owed: BTreeMap<u64, Owed> = commands.chain(asks).collect();
         Ok(Self {
             engine: Engine::new(stol, store),
             armed: None,
@@ -365,6 +440,8 @@ where
             log_keep: told.log_keep,
             commands: Vec::new(),
             asks: Vec::new(),
+            models: BTreeMap::new(),
+            asking,
             stops: Vec::new(),
             log: Vec::new(),
             deliveries: Vec::new(),
@@ -374,6 +451,16 @@ where
             owed,
             steps: 0,
         })
+    }
+
+    /// **`STOL-ask`.** The same host, asking each model by its name as
+    /// `models` binds it: the threading's models, their variables read
+    /// ([`Threading::settled_models`](crate::threading::Threading::settled_models)).
+    /// A host asks only the models it is handed.
+    #[must_use]
+    pub fn with_models(mut self, models: BTreeMap<String, SettledModel>) -> Self {
+        self.models = models;
+        self
     }
 
     /// How many times the host has called `step`, a step that failed
@@ -563,9 +650,13 @@ where
         let stepped = kept.and_then(|stepped| stepped.map_err(|error| error.to_string()));
         self.stepped(stepped.map_err(|why| Reply::refused(500, &why))?, now);
         if let Some(number) = held.command {
-            self.running.remove(&number);
             self.owed.remove(&number);
-            self.stops.push(number);
+            // An ask's answer, when it comes, is shown to nothing: there is
+            // no process to stop.
+            if self.asking.remove(&number).is_none() {
+                self.running.remove(&number);
+                self.stops.push(number);
+            }
         }
         Ok(())
     }
@@ -680,18 +771,88 @@ where
     ) -> (Result<(), String>, Option<u64>) {
         let kept = self.ended(number, ran, now);
         if let Err(why) = &kept {
-            self.owe(number, ran, why, now);
+            self.owe(number, Owed::Command(ran.clone()), why, now);
         }
         (kept, self.sooner(now))
     }
 
-    /// Remember the ending of command `number`, which the store could not
+    /// **`STOL-ask-ends`.** How ask `number` was answered, as the place
+    /// that sent its request says, at the time `now`: read into an ending
+    /// by decision 0059's table, for the service the model's threading
+    /// names ([`ask::Ending::of`]), and said as
+    /// [`ask_ended`](Self::ask_ended) says it. An answer for a number the
+    /// host is not waiting on, a record's that was deleted among them, is
+    /// shown to nothing.
+    pub fn answered(
+        &mut self,
+        number: u64,
+        answer: &Answer,
+        now: u64,
+    ) -> (Result<(), String>, Option<u64>) {
+        let Some(asking) = self.asking.get(&number) else {
+            return (Ok(()), self.sooner(now));
+        };
+        let service = self
+            .models
+            .get(&asking.ask.model)
+            .and_then(|model| model.service);
+        let ending = ask::Ending::of(&asking.ask, service, answer, now);
+        let status = match answer {
+            Answer::Came { status, .. } => Some(*status),
+            Answer::NoneCame { .. } => None,
+        };
+        self.ask_said(number, &ending, status, now)
+    }
+
+    /// **`STOL-ask-ends`.** Call `step` at the time `now` with how ask
+    /// `number` ended, as a command's ending is told ([`ask::Ending::ran`]),
+    /// as one write ([`Keep::one_write`]). The record's log and the event
+    /// `ended` say the answer's status where a command's exit is, and what
+    /// is kept of the answer where its stderr is, as one JSON object; the
+    /// place's log says that object with the ask's number (decision 0058,
+    /// point 12; decision 0059, point 13). The results are as
+    /// [`command_ended`](Self::command_ended)'s: an ending the store could
+    /// not keep is said again by the host.
+    pub fn ask_ended(
+        &mut self,
+        number: u64,
+        ending: &ask::Ending,
+        now: u64,
+    ) -> (Result<(), String>, Option<u64>) {
+        let status = match ending {
+            ask::Ending::Completed { .. } => None,
+            ask::Ending::Failed { status, .. } => *status,
+        };
+        self.ask_said(number, ending, status, now)
+    }
+
+    /// [`ask_ended`](Self::ask_ended), the answer's `status` said where a
+    /// command's exit is.
+    fn ask_said(
+        &mut self,
+        number: u64,
+        ending: &ask::Ending,
+        status: Option<u16>,
+        now: u64,
+    ) -> (Result<(), String>, Option<u64>) {
+        let kept = self.ask_end(number, ending, status, now);
+        if let Err(why) = &kept {
+            self.owe(number, Owed::Ask(ending.clone(), status), why, now);
+        }
+        (kept, self.sooner(now))
+    }
+
+    /// Remember the ending `owed` of `number`, which the store could not
     /// keep for `why`, to say again a second after `now`.
-    fn owe(&mut self, number: u64, ran: &Ran, why: &str, now: u64) {
+    fn owe(&mut self, number: u64, owed: Owed, why: &str, now: u64) {
+        let what = match owed {
+            Owed::Command(_) => "command",
+            Owed::Ask(..) => "ask",
+        };
         self.log.push(format!(
-            "stol: command {number}: its ending was not kept, and is said again: {why}"
+            "stol: {what} {number}: its ending was not kept, and is said again: {why}"
         ));
-        self.owed.insert(number, ran.clone());
+        self.owed.insert(number, owed);
         self.again = Some(now.saturating_add(RETRY_MS));
     }
 
@@ -702,9 +863,13 @@ where
             return;
         }
         self.again = None;
-        for (number, ran) in std::mem::take(&mut self.owed) {
-            if let Err(why) = self.ended(number, &ran, now) {
-                self.owe(number, &ran, &why, now);
+        for (number, owed) in std::mem::take(&mut self.owed) {
+            let said = match &owed {
+                Owed::Command(ran) => self.ended(number, ran, now),
+                Owed::Ask(ending, status) => self.ask_end(number, ending, *status, now),
+            };
+            if let Err(why) = said {
+                self.owe(number, owed, &why, now);
             }
         }
     }
@@ -733,6 +898,58 @@ where
             printed: ran.stdout.clone(),
             ending,
         };
+        self.step_ended(ended, told, now)
+    }
+
+    /// [`ask_ended`](Self::ask_ended), with no time to wake.
+    fn ask_end(
+        &mut self,
+        number: u64,
+        ending: &ask::Ending,
+        status: Option<u16>,
+        now: u64,
+    ) -> Result<(), String> {
+        let (log, failed) = match ending {
+            ask::Ending::Completed { log, .. } => (log, None),
+            ask::Ending::Failed { failed, log, .. } => (log, Some(*failed)),
+        };
+        // What is kept of the answer, one JSON object (decision 0059, point
+        // 13); for an ask that failed with nothing kept, its word.
+        let kept = (!log.is_empty()).then(|| Value::Object(log.clone()).to_string());
+        if let Some(said) = kept
+            .clone()
+            .or_else(|| failed.map(|failed| failed.word().to_string()))
+        {
+            self.log.push(format!("stol: ask {number}: {said}"));
+        }
+        let ran = ending.ran();
+        let mut said = stol_engine::step::Ending {
+            exit: status.map(i32::from),
+            timed_out: ran.timed_out,
+            ..stol_engine::step::Ending::default()
+        };
+        if let Some(kept) = &kept {
+            said = said.stderr(kept.as_bytes(), self.log_keep);
+        }
+        let told = self.asking.get(&number).map(|asking| {
+            let took = now.saturating_sub(asking.began);
+            let line = event::asked_line(&asking.ask.model);
+            let message = failed.map(|failed| format!("ended {}", failed.word()));
+            Event::ending(&asking.id, &asking.from, &line, took, &said, message)
+        });
+        let ended = Ended {
+            number,
+            exited: ran.exited(),
+            printed: ran.stdout,
+            ending: said,
+        };
+        self.step_ended(ended, told, now)
+    }
+
+    /// Call `step` with `ended`, as one write, and say `told`, its event,
+    /// once the step has taken it.
+    fn step_ended(&mut self, ended: Ended, told: Option<Event>, now: u64) -> Result<(), String> {
+        let number = ended.number;
         self.steps += 1;
         let stepped = match S::one_write(&mut self.engine, None, |engine| {
             engine.step(&[], &[ended], now)
@@ -745,6 +962,7 @@ where
         // is said again, and told then. One said again by the place as well
         // is owed no longer.
         self.running.remove(&number);
+        self.asking.remove(&number);
         self.owed.remove(&number);
         // It carries the named fields of the record as the step left it.
         if let Some(told) = told {
@@ -806,12 +1024,54 @@ where
         std::mem::take(&mut self.commands)
     }
 
-    /// **`STOL-ask`.** The asks to make now: one for each record that
-    /// entered a state that asks since this was last asked, as the engine
-    /// gives it. How one ended is said, with its number, as a command's is
-    /// ([`command_ended`](Self::command_ended)).
+    /// **`STOL-ask-stand-in`.** The asks to make now: one for each record
+    /// that entered a state that asks since this was last asked, as the
+    /// engine gives it, for a place that stands in for a model. How one
+    /// ended is said with its number ([`ask_ended`](Self::ask_ended)). A
+    /// place that sends the requests asks for them instead
+    /// ([`requests`](Self::requests)): both hand out the same asks.
     pub fn asks(&mut self) -> Vec<Asked> {
         std::mem::take(&mut self.asks)
+    }
+
+    /// **`STOL-ask`.** The requests to send now, at the time `now`: one for
+    /// each ask a step made since this or [`asks`](Self::asks) was last
+    /// asked, made from the model the threading binds and the record
+    /// (decision 0058, points 13 to 15; decision 0059, points 9 and 19).
+    /// The place sends each and says what came back with its number
+    /// ([`answered`](Self::answered)).
+    ///
+    /// An ask whose record lacks what it reads, or whose model the host is
+    /// not handed, sends nothing: it ends `unasked` at the next wake (the
+    /// table's first row), and the second result is the time to wake the
+    /// host at, as for [`fetch`](Self::fetch).
+    pub fn requests(&mut self, now: u64) -> (Vec<ask::Request>, Option<u64>) {
+        let mut requests = Vec::new();
+        for asked in std::mem::take(&mut self.asks) {
+            let made = match self.models.get(&asked.ask.model) {
+                Some(model) => ask::request(asked.number, model, &asked.ask, &asked.record),
+                None => Err(format!(
+                    "the threading binds no model {:?}",
+                    asked.ask.model
+                )),
+            };
+            match made {
+                Ok(request) => requests.push(request),
+                Err(why) => {
+                    let mut log = Map::new();
+                    log.insert("message".to_string(), Value::String(why));
+                    let unasked = ask::Ending::Failed {
+                        failed: Failed::Unasked,
+                        status: None,
+                        wait: None,
+                        log,
+                    };
+                    self.owed.insert(asked.number, Owed::Ask(unasked, None));
+                    self.again = Some(self.again.map_or(now, |again| again.min(now)));
+                }
+            }
+        }
+        (requests, self.sooner(now))
     }
 
     /// **`STOL-delete`.** The commands to stop now, each by its number: one
@@ -885,7 +1145,17 @@ where
             self.running.insert(started.number, running);
             self.commands.push(started);
         }
-        self.asks.extend(stepped.asked);
+        for asked in stepped.asked {
+            // The record is in the state whose ask this is.
+            let asking = Asking {
+                id: asked.id.clone(),
+                from: asked.state.clone(),
+                ask: asked.ask.clone(),
+                began: now,
+            };
+            self.asking.insert(asked.number, asking);
+            self.asks.push(asked);
+        }
         for gone in &stepped.gone {
             self.log.push(event::gone_line(gone));
         }

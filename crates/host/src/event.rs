@@ -308,8 +308,8 @@ impl Event {
     /// The events `stepped`, what one step did, makes, in their order: a
     /// move for each record moved, each followed by what its way out said,
     /// when it said something, then one for each record gone, then one
-    /// for each command started, which carries what `carry` names of the
-    /// record the command is handed. A move says the reason the step says:
+    /// for each command started and each ask made, which carries what
+    /// `carry` names of the record the command or the ask is handed. A move says the reason the step says:
     /// `TimedOut` for a command that ran past its limit. What arrived is
     /// said by the host, which knows what it was posted.
     #[must_use]
@@ -323,7 +323,13 @@ impl Event {
             Self::started(&started.id, &started.state, &started.line)
                 .carrying(carry.carried(&started.record, &[]))
         });
-        moved.chain(gone).chain(started).collect()
+        // **`STOL-ask`.** An ask made is said as a command started (decision
+        // 0058, point 12).
+        let asked = stepped.asked.iter().map(|asked| {
+            Self::started(&asked.id, &asked.state, &asked_line(&asked.ask.model))
+                .carrying(carry.carried(&asked.record, &[]))
+        });
+        moved.chain(gone).chain(started).chain(asked).collect()
     }
 
     /// The command `line` of the state `from`, started for the record held
@@ -424,6 +430,15 @@ struct Wire<'a> {
     time: String,
     subject: &'a str,
     data: &'a Data,
+}
+
+/// **`STOL-ask`.** What the events and the logs say in place of a command
+/// line for an ask of `model`: `ask <model>`, the model's name the weave
+/// writes, as `stol graph` draws it (plan item 40.13), and never its
+/// address (decision 0058, point 12; decision 0031).
+#[must_use]
+pub fn asked_line(model: &str) -> Line {
+    Line::String(format!("ask {model}"))
 }
 
 /// A command line as one string: a line as it is written, a list its items
