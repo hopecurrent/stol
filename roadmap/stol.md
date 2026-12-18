@@ -1267,7 +1267,7 @@ Each item is its own pull request, with the test that failed before it.
 | 38.4 | The journal stops growing without bound, a move writes what changed, and a record's log has a bound | S | ready | 38.3 | — |
 | 38.5 | A store that fails at a wake is said, and tried again less and less often | XS | ready | — | — |
 | 38.6 | The line that says a record is gone names the record | XXS | ready | — | — |
-| 38.7 | A way out reads why a command failed, `restarted` among the words, so a weave goes round again only on the failures it names (decision 0060) | XS | in progress | 40.3 | — |
+| 38.7 | A way out reads why a command failed, `restarted` among the words, so a weave goes round again only on the failures it names (decision 0060) | XS | done | 40.3 | — |
 
 **38.7, approved by the owner on 2026-12-18, and widened by the owner's word that day**
 ("retry when failed, retry when disconnect, etc"). Decision 0060: a command that failed hands

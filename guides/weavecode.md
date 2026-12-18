@@ -90,6 +90,81 @@ You build a condition from `field`, `query`, `eq`, `ne`, `lt`, `le`, `gt`,
 The host lets go of a record with no way out open after its command ends,
 and says so in one line.
 
+## Why a command failed, and going round again
+
+A command that failed says why, in one word. The ways out of its state
+read it as `{ "query": "ended" }`, for the one try after the command
+ended. stol keeps it nowhere.
+
+| `ended` | why the command failed |
+|---|---|
+| `restarted` | its host stopped while it ran, and the host started next ended it |
+| `timeout` | the host ended it at its limit |
+| `unstarted` | the place could not start it |
+| `malformed` | it exited 0, but a `take` or a `query` printed what stol cannot read |
+| `exited` | it ended with a status that is not 0, or a signal stol did not send |
+
+A command that completed says no word. A `query` that failed brings
+nothing back but this word.
+
+stol never runs a command again by itself: when a host starts again, it
+ends each command the host before left running as failed, with
+`restarted`, as it cannot know what that command did. Whether to go round
+again is the weave's choice. Name each failure the weave goes round again
+on, in a guard on `failed`, before the way out for every other failure.
+This weave goes round again only when a restart cut the payment off, so a
+payment that failed for its own reasons is never made twice:
+
+```json
+{
+  "weavecode": 0.1,
+  "start": "paying",
+  "state": {
+    "paying": {
+      "run": "pay",
+      "move": [
+        { "completed": "paid" },
+        { "failed": "paying", "when": { "eq": [{ "query": "ended" }, "restarted"] } },
+        { "failed": "refused" }
+      ]
+    },
+    "paid":    { "rests": "finished" },
+    "refused": { "rests": "failed" }
+  }
+}
+```
+
+This one also goes round again when the payment ran past its limit:
+
+```json
+{
+  "weavecode": 0.1,
+  "start": "paying",
+  "state": {
+    "paying": {
+      "run": "pay",
+      "move": [
+        { "completed": "paid" },
+        { "failed": "paying", "when": { "any": [
+          { "eq": [{ "query": "ended" }, "restarted"] },
+          { "eq": [{ "query": "ended" }, "timeout"] }
+        ] } },
+        { "failed": "refused" }
+      ]
+    },
+    "paid":    { "rests": "finished" },
+    "refused": { "rests": "failed" }
+  }
+}
+```
+
+A weave that goes round a set number of times counts in a field of its
+record: a `take` that adds one, and a guard that reads the field. A state
+that asks a model reads its own words the same way, and shares
+`restarted` and `timeout` with a command: one guard reads the same over
+both. A case of `stol test` says `"ended": "restarted"`, `"timeout"` or
+`"unstarted"` in a command's answer, in place of `exit`.
+
 ## What a state is for, and how a record rests
 
 A state may say two more things. `why` is one sentence that says what the
