@@ -81,7 +81,7 @@ use stol_core::StolManifest;
 use stol_engine::construct::{Stol, StolParts};
 use stol_engine::step::{Ending, no_such_state};
 use stol_engine::{
-    Arrival, Asked, Ended, Engine, Held, Line, Outcome, Started, StepError, Stepped,
+    Arrival, Asked, Cause, Ended, Engine, Held, Line, Outcome, Started, StepError, Stepped,
 };
 
 use crate::Keep;
@@ -157,6 +157,9 @@ fn stderr_tail(stderr: &[u8]) -> String {
     String::from_utf8_lossy(tail).trim().to_string()
 }
 
+/// What is said of a command whose host stopped while it ran.
+const CUT_OFF: &str = "the host stopped while it ran";
+
 /// How a state's command came to its end, as the place that ran it says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum End {
@@ -169,6 +172,10 @@ pub enum End {
     /// words: it was still running at its limit, it was lost, or it was
     /// never started.
     Unwaited(String),
+    /// Its host stopped while it ran, so nothing waited for it: the host
+    /// started next says so (`STOL-restart`), and so does `stol test` for a
+    /// case that says it. A place running a command never does.
+    Restarted,
 }
 
 /// How a state's command ended, as plain things any place can say: how it
@@ -193,7 +200,7 @@ impl Ran {
     /// ran: nothing waited for it.
     fn cut_off() -> Self {
         Self {
-            end: End::Unwaited("the host stopped while it ran".to_string()),
+            end: End::Restarted,
             stdout: Vec::new(),
             stderr: Vec::new(),
             timed_out: false,
@@ -206,7 +213,18 @@ impl Ran {
         match &self.end {
             End::Status(status) => serve::exited(Some(Exit::Status(*status))),
             End::Otherwise(words) => serve::exited(Some(Exit::Otherwise(words))),
-            End::Unwaited(_) => serve::exited(None),
+            End::Unwaited(_) | End::Restarted => serve::exited(None),
+        }
+    }
+
+    /// **`STOL-ended`.** Why it failed, as its ways out read it under
+    /// `ended` (decision 0060): read only when [`Ran::exited`] says failed.
+    const fn cause(&self) -> Cause {
+        match (&self.end, self.timed_out) {
+            (End::Restarted, _) => Cause::Restarted,
+            (_, true) => Cause::Timeout,
+            (End::Unwaited(_), false) => Cause::Unstarted,
+            (End::Status(_) | End::Otherwise(_), false) => Cause::Exited,
         }
     }
 
@@ -217,6 +235,7 @@ impl Ran {
     fn said(&self) -> String {
         match &self.end {
             End::Unwaited(why) => why.clone(),
+            End::Restarted => CUT_OFF.to_string(),
             End::Status(_) | End::Otherwise(_) => stderr_tail(&self.stderr),
         }
     }
@@ -236,7 +255,7 @@ impl Ran {
             }
             .stderr(&self.stderr, keep),
             End::Otherwise(_) => none.stderr(&self.stderr, keep),
-            End::Unwaited(_) => none,
+            End::Unwaited(_) | End::Restarted => none,
         }
     }
 
@@ -246,6 +265,7 @@ impl Ran {
         match &self.end {
             End::Status(_) => None,
             End::Otherwise(words) | End::Unwaited(words) => Some(words.clone()),
+            End::Restarted => Some(CUT_OFF.to_string()),
         }
     }
 }
@@ -732,6 +752,7 @@ where
             exited: ran.exited(),
             printed: ran.stdout.clone(),
             ending,
+            cause: ran.cause(),
         };
         self.steps += 1;
         let stepped = match S::one_write(&mut self.engine, None, |engine| {

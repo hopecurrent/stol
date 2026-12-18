@@ -74,6 +74,7 @@ fn ended(exited: Exited, ending: Ending) -> Ended {
         exited,
         printed: Vec::new(),
         ending,
+        cause: stol_engine::Cause::default(),
     }
 }
 

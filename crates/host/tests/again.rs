@@ -38,7 +38,13 @@ fn host() -> Result<(Hosted, Breaker), Box<dyn Error>> {
 /// The host over the contract's weave and `store`, with one adapter that
 /// hears how a command ended.
 fn host_over(store: Flaky) -> Result<Hosted, Box<dyn Error>> {
-    let parts = Weave::from_json(contract::WEAVE)?
+    host_of(contract::WEAVE, store)
+}
+
+/// The host over `weave`, written as JSON, and `store`, with one adapter
+/// that hears how a command ended.
+fn host_of(weave: &str, store: Flaky) -> Result<Hosted, Box<dyn Error>> {
+    let parts = Weave::from_json(weave)?
         .parts::<Value, ()>(contract::NAME)
         .map_err(reasons)?;
     let stol = placed(parts, contract::ENDPOINT)?;
@@ -46,8 +52,8 @@ fn host_over(store: Flaky) -> Result<Hosted, Box<dyn Error>> {
         json!({ "url": "https://events.test", "hears": ["stol.command.ended"] }),
     )?;
     let told = Told {
-        weave: WeaveId::of(contract::NAME, contract::WEAVE.as_bytes()),
-        written: Some(contract::WEAVE.to_string()),
+        weave: WeaveId::of(contract::NAME, weave.as_bytes()),
+        written: Some(weave.to_string()),
         token: None,
         adapters: vec![adapter],
         log_keep: LOG_KEEP,
@@ -210,5 +216,87 @@ fn stol_restart_a_record_with_no_command_running_is_left_as_it_is() -> TestResul
     let mut host = host_over(host.store().clone())?;
     assert_eq!(host.sooner(T0 + 20), None);
     assert_eq!(states(&mut host, T0 + 20)?, ["done"]);
+    Ok(())
+}
+
+/// A weave whose `completes` goes round again, to `again`, only when its
+/// host stopped while it ran or it ran past its limit, and keeps each other
+/// failure apart by its word (decision 0060).
+const ROUND_AGAIN: &str = r#"{
+  "weavecode": 0.1,
+  "start": "inbox",
+  "state": {
+    "inbox": {},
+    "completes": { "run": "completes", "move": [
+      { "completed": "done" },
+      { "failed": "again", "when": { "eq": [{ "query": "ended" }, "restarted"] } },
+      { "failed": "again", "when": { "eq": [{ "query": "ended" }, "timeout"] } },
+      { "failed": "unstarted", "when": { "eq": [{ "query": "ended" }, "unstarted"] } },
+      { "failed": "exited", "when": { "eq": [{ "query": "ended" }, "exited"] } },
+      { "failed": "failed" }
+    ] },
+    "again": {},
+    "unstarted": {},
+    "exited": {},
+    "done": {},
+    "failed": {}
+  }
+}"#;
+
+/// **`STOL-restart`** / **`STOL-ended`.** A command the last host left
+/// running is ended `restarted`: a weave that goes round again on that
+/// word does, and its event says why as before.
+#[test]
+fn stol_ended_a_command_a_restart_cut_off_says_restarted() -> TestResult {
+    let breaker = Breaker::default();
+    let mut host = host_of(ROUND_AGAIN, Flaky::new(breaker))?;
+    let _ = started(&mut host)?;
+
+    let mut host = host_of(ROUND_AGAIN, host.store().clone())?;
+    assert_eq!(host.alarm(T0 + 5_000), None);
+    assert_eq!(states(&mut host, T0 + 5_000)?, ["again"]);
+    assert!(
+        host.log()
+            .iter()
+            .any(|line| line.ends_with("the host stopped while it ran")),
+    );
+    Ok(())
+}
+
+/// **`STOL-ended`.** The host reads the word from how a place says the
+/// command ended: past its limit is `timeout`, not started is
+/// `unstarted`, and a status that is not 0 or a signal is `exited`.
+#[test]
+fn stol_ended_the_host_reads_the_word_from_the_ending() -> TestResult {
+    let unwaited = |why: &str, timed_out| Ran {
+        end: End::Unwaited(why.to_string()),
+        timed_out,
+        ..completed()
+    };
+    let cases = [
+        (unwaited("it ran out of time", true), "again"),
+        (unwaited("no such file", false), "unstarted"),
+        (
+            Ran {
+                end: End::Status(1),
+                ..completed()
+            },
+            "exited",
+        ),
+        (
+            Ran {
+                end: End::Otherwise("signal: 9".to_string()),
+                ..completed()
+            },
+            "exited",
+        ),
+    ];
+    for (ran, to) in cases {
+        let mut host = host_of(ROUND_AGAIN, Flaky::new(Breaker::default()))?;
+        let number = started(&mut host)?;
+        let (kept, _) = host.command_ended(number, &ran, T0 + 10);
+        assert_eq!(kept, Ok(()));
+        assert_eq!(states(&mut host, T0 + 10)?, [to], "{ran:?}");
+    }
     Ok(())
 }

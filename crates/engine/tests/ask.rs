@@ -163,6 +163,7 @@ fn ending(number: u64, exited: Exited, printed: &str) -> Ended {
         exited,
         printed: printed.as_bytes().to_vec(),
         ending: Ending::default(),
+        cause: stol_engine::Cause::default(),
     }
 }
 
