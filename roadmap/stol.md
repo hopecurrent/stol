@@ -1253,7 +1253,7 @@ on. **Not in this repository.** The design loop weave's repository and
 `hopecurrent/refine` write `why` and `rests` once their pin is past
 37.5; thread-flow reads both from `GET /weave`.
 
-## 38. A stol on a bad day (six items)
+## 38. A stol on a bad day (seven items)
 
 An audit on 2026-12-14, at `ce5a2e9`, read what `stol --host` does on one
 person's machine, started by an app, when something stops, fills or fails.
@@ -1267,6 +1267,19 @@ Each item is its own pull request, with the test that failed before it.
 | 38.4 | The journal stops growing without bound, a move writes what changed, and a record's log has a bound | S | ready | 38.3 | — |
 | 38.5 | A store that fails at a wake is said, and tried again less and less often | XS | ready | — | — |
 | 38.6 | The line that says a record is gone names the record | XXS | ready | — | — |
+| 38.7 | A way out can tell that a command ended because a host started again (decision 0053), so a weave asks again only for what a restart cut off | XS | proposed | 40.3 | the owner |
+
+**38.7, proposed by the writer, for the owner to confirm.** The smallest shape: when a host
+started again says a command failed (`STOL-restart`), it hands the ways out `{"ended":
+"restarted"}` for that one try, read as `{ "query": "ended" }`, as an ask's word is (40.3). A
+command that failed by itself hands nothing, so the word is there only after a restart. A weave
+writes `{ "failed": "<a state that leads back to the call>", "when": { "eq": [{ "query": "ended" },
+"restarted"] } }` before its other way out after a failure. No new key and no new way out: the engine already shows
+the ways out what a failed ask says, after 40.3. Touches `crates/host/src/host.rs` (the ending
+`cut_off` says), `crates/engine/src/step.rs` (a failed command's ending shows what the host
+said), `crates/host/tests/again.rs`, and `STOL-restart` in `specs/stol.md`. For the owner: the
+word, whether it needs a decision of its own (it adds to 0053), and whether an ask cut off the
+same way says `restarted` in place of `unanswered` (decision 0059, "Not decided here").
 
 ## 39. A stol on every system (three items)
 
@@ -1512,6 +1525,7 @@ past 40.15.
 40.11, 40.12 → 40.17 → 40.18        40.3, 40.10 → 40.19      40.11, 40.12, 40.19 → 40.20
 40.15, 40.18, 40.19 → 40.22         40.19, 40.20, 40.22 → 40.23
 40.4, 40.10 → 40.24 (waits on the owner)
+40.3 → 38.7 (waits on the owner)
 ```
 
 **Parallel lanes.** §2 and §3 share no files: two workers can run them at once.
