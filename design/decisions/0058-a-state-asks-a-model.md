@@ -6,7 +6,10 @@ owner on 2026-12-18. Settles, for asking a model only, two points decision 0056
 left open: the name of the built-in form of a call and what it takes and
 gives, and what stands in for a model in a case. Settles, for this call
 only, whether a Worker may make it. Adds to decisions 0036, 0044, 0045,
-0048, 0053 and 0056.
+0048, 0053, and 0056. Superseded in part by decision 0059: its table of
+how each ending ends, points 10, 12, 13, and 24, and "The service's
+other settings" under "Not decided here"; 0059 adds to points 7, 9, 14,
+and 22.
 
 ## Context
 
@@ -355,6 +358,10 @@ specification the call follows, the reference implementation it is
 checked against, and which behaviours are the specification's and which
 are one service's extensions. A specification pulled in is pulled in
 whole.
+
+The note is `design/what-ask-follows.md`, and decision 0059 makes the
+choices that follow from it. Plan section 40 has a new cut after 0059:
+the item numbers in this decision are those of the first cut.
 
 ## Not decided here
 
