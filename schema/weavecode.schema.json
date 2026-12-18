@@ -170,7 +170,7 @@
             "additionalProperties": false,
             "properties": {
                 "failed": {
-                    "description": "The state the record goes to when the command ended with any other status, a timeout included.",
+                    "description": "The state the record goes to when the command ended with any other status, a timeout included. Its guard reads why as `{ \"query\": \"ended\" }`: `restarted`, `timeout`, `unstarted`, `malformed` or `exited`.",
                     "$ref": "#/$defs/Name"
                 },
                 "say": {
