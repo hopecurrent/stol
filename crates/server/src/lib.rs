@@ -17,6 +17,7 @@
 //! - [`events`]: deliver: each event the host says, handed to the
 //!   threading's adapters it names.
 //! - [`check`] and [`graph`]: the commands `stol check` and `stol graph`.
+//! - [`new`]: the command `stol new`: the scaffold a new weave starts from.
 //! - [`mod@test`]: the command `stol test`: a weave's cases, run in process.
 //! - [`system`]: what differs by system, and the one module that names one
 //!   (decision 0054).
@@ -30,6 +31,7 @@ pub mod events;
 pub mod graph;
 pub mod http;
 pub mod journal;
+pub mod new;
 pub mod stol;
 pub mod system;
 pub mod test;

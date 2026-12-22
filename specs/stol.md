@@ -54,6 +54,8 @@
 >
 > 2026-12-18: §2.10 for decision 0058 (findings 174 and 175): `STOL-words`
 > has `ask` and `reaches`.
+>
+> 2026-12-21: §2.11 for decision 0061: `STOL-new` is new.
 
 A stol is a mechanical gate: it consumes records, checks them against a
 declared set of rules, and produces records that become input for other stols.
@@ -581,6 +583,19 @@ language says that a record leaves: a record reaches a receiver only because
 a state's command sent it.
 
 ### 2.11 Tools
+
+**`STOL-new`.** `stol new <name>` MUST write the scaffold a new weave
+starts from, in the folder `<name>`, and MUST NOT write over anything
+that is already there (decision 0061). It MUST write a weave `stol check`
+accepts with no fault, one case `stol test` runs and passes with no
+command run and no wait, and the folders a weave grows into — the leaves,
+the libraries, the guidelines and the prompts — empty and present. Each
+path written MUST be printed on standard output, one a line. A folder, or
+a file where the folder would go, that is already there MUST be refused,
+with what was found on standard error and nothing written. It MUST exit 0
+when the scaffold was written, 1 when the folder, or a file where it
+would go, is already there, and 2 when the name is not one a folder may
+have or a file could not be written.
 
 **`STOL-test`.** `stol test <case file or folder>…` MUST run each case on
 the host in process, over a store in memory: it MUST NOT listen, start a

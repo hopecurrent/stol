@@ -13,7 +13,7 @@ no command, so it runs a weave with none, and refuses one with a command
 before it starts.
 
 stol is the project: the stol, the hosts that run it, and the tools that
-check and draw a weave.
+write, check, and draw a weave.
 
 ## The name
 
@@ -105,6 +105,7 @@ command's reasons included.
 |---|---|
 | `stol <weave>` | serves a weave on `127.0.0.1:3000` |
 | `stol --host <threading>` | serves a weave as its threading says: the port, where it keeps records, what each command is |
+| `stol new <name>` | writes the scaffold a new weave starts from: a weave, one case, the folders a weave grows into, and a README |
 | `stol check <weave>` | prints every fault in a weave, and starts nothing |
 | `stol graph <weave>` | draws a weave, as Mermaid, DOT, or SVG |
 | `stol test <cases>…` | runs a weave's cases with no command run and no wait, and says each record's trace and the ways out no case took |
