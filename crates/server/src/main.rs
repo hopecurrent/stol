@@ -41,7 +41,7 @@ use stol_engine::define::write_duration;
 use stol_server::graph::{Format, svg};
 use stol_server::system::told_to_stop;
 use stol_server::threading::{self, Threading, WrittenLeaf};
-use stol_server::{check, command, graph, test};
+use stol_server::{check, command, graph, new, test};
 
 mod dash;
 mod lsp;
@@ -55,7 +55,7 @@ static VERSION: LazyLock<String> = LazyLock::new(stol_host::serve::release_id);
 #[command(
     name = "stol",
     version = VERSION.as_str(),
-    about = "Serve one stol's HTTP surface, or check or draw a weave",
+    about = "Serve one stol's HTTP surface, or write, check or draw a weave",
     args_conflicts_with_subcommands = true
 )]
 struct Cli {
@@ -162,6 +162,22 @@ impl Cli {
 /// prints, and touches no clock and no network (decision 0026, point 4).
 #[derive(Debug, Subcommand)]
 enum Tool {
+    /// Write the scaffold a new weave starts from: a weave `stol check`
+    /// accepts with no fault, one case `stol test` runs and passes with no
+    /// command run and no wait, and the folders a weave grows into (the
+    /// leaves, the libraries, the guidelines, the prompts), so a weave
+    /// begun by hand passes its own checks from the first commit. It
+    /// writes nothing that is already there: a folder or a file it would
+    /// write over is refused, and what it found is said. Exits 0 when the
+    /// scaffold was written, 1 when the folder, or a file where it would
+    /// go, is already there, and 2 when the name is not one a folder may
+    /// have or a file could not be written.
+    New {
+        /// The weave's name, and the folder to write it in: `stol new
+        /// club` writes `club/club.stol.json`.
+        #[arg(value_name = "NAME")]
+        name: String,
+    },
     /// Print every fault the host would refuse a weave for at its start,
     /// one a line, as `<file>:<line>:<column>: <message>`, then each
     /// warning, as `<file>:<line>:<column>: warning: <message>`: what the
@@ -260,6 +276,10 @@ enum Tool {
 fn main() -> ExitCode {
     let mut cli = Cli::parse();
     match cli.tool.take() {
+        Some(Tool::New { name }) => {
+            let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
+            ExitCode::from(new::write(&name, &mut out, &mut err))
+        }
         Some(Tool::Check { weave, host, json }) => {
             let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
             let stdin = std::io::stdin();

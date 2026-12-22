@@ -1457,6 +1457,21 @@ saying more of an ask than they say of a command. **Not in this repository.** Th
 that asks a model drops its `curl` script for `ask`, in a change of its own, once its pin is
 past 40.15.
 
+## 41. The scaffold a new weave starts from (one item)
+
+Decision 0061. A weave lives in its own repository, and the scaffold a
+weave starts from ships with stol: a generator that lives inside one app
+repeats the same mistake in the other direction. A weave begun by hand
+passes its own checks from the first commit.
+
+| item | what | size | state | after | waits on |
+|---|---|---|---|---|---|
+| [41.1](../design/work/41.1-new-writes-a-weave.md) | `stol new <name>` writes the scaffold a new weave starts from: a weave `stol check` accepts with no fault, one case `stol test` runs and passes, the folders a weave grows into, and a README; it writes nothing that is already there, and says what it found | S | done, branch | — | — |
+
+**Not in these items.** A threading, a `Dockerfile`, a `versions` file or
+a `.gitignore`; `stol new` making a git repository or committing; a
+template for a weave that runs a command or asks a model.
+
 ## Dependency graph
 
 ```
