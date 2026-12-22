@@ -46,7 +46,10 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
-      fail-fast: true
+      # One platform's build must not cancel the others: a runner that is
+      # not there in time leaves a gap to fill, not a release with nothing
+      # on it (design/release.md).
+      fail-fast: false
       matrix:
         include:
           # Linux is built for musl: libc is linked in, so the one file runs
@@ -137,7 +140,11 @@ jobs:
 
   release:
     name: attach to the release
-    if: github.event_name != 'pull_request'
+    # A build that failed or was cancelled must not withhold the rest: this
+    # job runs once the builds are done, whatever their answers, and
+    # attaches what did build, saying in the body which platform is
+    # missing and why (design/release.md).
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -156,22 +163,54 @@ jobs:
         run: |
           sha256sum stol-* > SHA256SUMS
           cat SHA256SUMS
+      - name: The body says which platform is missing, and why
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="design/releases/$TAG.md"
+          gap="$RUNNER_TEMP/gap.md"
+          body="$RUNNER_TEMP/body.md"
+          if [ ! -f "$notes" ]; then
+            echo "release: no $notes to make the body from" >&2
+            exit 1
+          fi
+          : > "$gap"
+          missing=""
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin x86_64-pc-windows-msvc; do
+            if ls dist/stol-*-"$target".* > /dev/null 2>&1; then
+              continue
+            fi
+            ended="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name == "build '"$target"'") | (.conclusion // .status)')"
+            case "$ended" in
+              cancelled) why="its runner was not available in time" ;;
+              failure)   why="the build failed" ;;
+              skipped)   why="the build was skipped" ;;
+              '')        why="its build did not finish" ;;
+              *)         why="its build ended $ended" ;;
+            esac
+            printf '> **Missing from this release:** `stol-%s-%s` — %s. Every asset that did build, and `SHA256SUMS` over them, is attached; the gap is filled when the platform builds again.\n\n' \
+              "$TAG" "$target" "$why" >> "$gap"
+            missing="$missing $target"
+          done
+          if [ -n "$missing" ]; then
+            echo "release: missing$missing" >&2
+          fi
+          cat "$gap" "$notes" > "$body"
+          echo "BODY=$body" >> "$GITHUB_ENV"
       - name: The release is there, made from its notes when it is not
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            notes="design/releases/$TAG.md"
-            if [ ! -f "$notes" ]; then
-              echo "release: no release $TAG and no $notes to make it from" >&2
-              exit 1
-            fi
             case "$TAG" in
               *-rc*) candidate=--prerelease ;;
               *) candidate= ;;
             esac
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag $candidate \
-              --title "stol ${TAG#v}" --notes-file "$notes"
+              --title "stol ${TAG#v}" --notes-file "$BODY"
+          else
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$BODY"
           fi
       - name: Attach
         env:

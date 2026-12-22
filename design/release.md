@@ -262,6 +262,31 @@ measured.
 Whether the check is green on `windows-latest` is known only when it runs
 there.
 
+## One platform does not withhold the release
+
+Written 2026-12-22, for `v0.1.0-rc.4` (decision 0062). It adds to "From
+`v0.1.0-rc.2`" and "Windows" above; what is not said here is as written
+there.
+
+The build matrix runs with `fail-fast: false`: one platform's build
+failing or being cancelled does not cancel the others. The job that
+attaches no longer waits on every platform to succeed — it runs once the
+builds are done, whatever their answers, and attaches every asset that
+did build with one `SHA256SUMS` over them.
+
+A release whose builds did not all succeed says so in its body: for each
+asset that is not there, the body names the platform and the ending of
+its build job — a runner not available in time, a failed build, a build
+that did not finish — in a blockquote above the notes. A release with a
+silent gap is the fault this file and the checks exist to prevent. The
+`aarch64-apple-darwin` target stays in the matrix, so the next run fills
+the gap.
+
+This was written because `v0.1.0-rc.4` was tagged and its notes merged
+while `aarch64-apple-darwin`'s runner was not available: the three
+platforms that did build withheld every asset with the one that did not,
+and a dependant that pins the release could not move its pin.
+
 ## After the tag
 
 - The deploys to Fly.io and Cloudflare (step 3 of the order).
