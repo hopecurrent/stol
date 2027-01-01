@@ -664,6 +664,37 @@ where
             if let Some(word) = ended {
                 brought = Some(serde_json::json!({ "ended": word }));
             }
+            // **`STOL-retry`.** When the state has a retry and this ending
+            // is one it tries again — the call ran out of time, or the
+            // answer was limited — the record stays where it is and runs no
+            // call while it waits: it is due again after the written time,
+            // and its call is started or made then (decision 0023, point 8).
+            // A second such ending, and every other, goes the failed way
+            // out as any failure does: the stay is past its one retry.
+            let retryable = end.cause == Cause::Timeout
+                || brought
+                    .as_ref()
+                    .and_then(|said| said.get("ended"))
+                    .and_then(|ended| ended.as_str())
+                    == Some("limited");
+            let after = self.stol.retry(&held.state).map(|retry| retry.after_ms);
+            if retryable
+                && exited == Exited::Failed
+                && !held.retried
+                && let Some(after) = after
+            {
+                held.retried = true;
+                held.command = None;
+                let record = stol.carry.of(held.record(), &[]);
+                shown.push(Shown {
+                    number: end.number,
+                    record,
+                });
+                self.store
+                    .save(held, Some(now.saturating_add(after)))
+                    .map_err(StepError::Store)?;
+                continue;
+            }
             let mut step = step_after(&stol, held, exited, brought.as_ref(), now)
                 .map_err(StepError::Unwritable)?;
             let record = stol.carry.of(step.held.record(), &[]);
@@ -706,6 +737,32 @@ where
             }
             let from = held.state.clone();
             let mut step = step_record(&stol, held, now).map_err(StepError::Unwritable)?;
+            // **`STOL-retry`.** A record whose retry has waited its time has
+            // no call running: when no way out of its state is open first,
+            // its state's call is started or made again, with a new number,
+            // handed the record as it stands. It stays `retried`, so a
+            // second failure of that call goes the failed way out (decision
+            // 0023, point 8). An `after` way out that opened while it waited
+            // takes it out instead, as it would any stay (`STOL-timeout`).
+            if step.held.command.is_none() && step.held.retried && !step.moved {
+                let mut held = step.held;
+                let wake = wake_of(&stol, &held, now);
+                if let Some(mut began) =
+                    Started::of(&stol, &held.state, &held).map_err(StepError::Unwritable)?
+                {
+                    began.number = self.store.number().map_err(StepError::Store)?;
+                    held.command = Some(began.number);
+                    started.push(began);
+                } else if let Some(mut making) =
+                    Asked::of(&stol, &held.state, &held).map_err(StepError::Unwritable)?
+                {
+                    making.number = self.store.number().map_err(StepError::Store)?;
+                    held.command = Some(making.number);
+                    asked.push(making);
+                }
+                self.store.save(held, wake).map_err(StepError::Store)?;
+                continue;
+            }
             moved.extend(Moved::logged(&from, &mut step, stol.carry, now, None));
             let (began, asking) = save(&mut self.store, step).map_err(StepError::Store)?;
             started.extend(began);

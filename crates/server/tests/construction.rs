@@ -59,6 +59,7 @@ fn parts<R>(table: Vec<Transition<R>>) -> StolParts<R> {
         timeouts: Vec::new(),
         commands: Vec::new(),
         asks: Vec::new(),
+        retries: Vec::new(),
         carry: Carry::default(),
     }
 }

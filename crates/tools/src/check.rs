@@ -355,6 +355,7 @@ fn code(error: &ConstructionError) -> &'static str {
         ConstructionError::UnknownSay { .. } => "unknown-say",
         ConstructionError::RestsBesideCall { .. } => "rests-beside-call",
         ConstructionError::AskNotReached { .. } => "ask-not-reached",
+        ConstructionError::RetryWithoutCall { .. } => "retry-without-call",
     }
 }
 
@@ -375,6 +376,7 @@ fn about(tree: &Node<'_>, error: &ConstructionError) -> Option<(usize, Vec<Strin
         ConstructionError::UnknownSay { row, .. } => say_of(tree, *row),
         ConstructionError::RestsBesideCall { state, .. } => rests_of(tree, state),
         ConstructionError::AskNotReached { state, .. } => key_of(tree, state, "ask"),
+        ConstructionError::RetryWithoutCall { state, .. } => key_of(tree, state, "retry"),
         ConstructionError::EmptyTable
         | ConstructionError::InvalidName { .. }
         | ConstructionError::InvalidEndpoint { .. } => None,

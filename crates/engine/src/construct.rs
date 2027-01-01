@@ -44,6 +44,10 @@ pub struct StolParts<R, P = ()> {
     /// Each state's ask, beside the commands: a state that asks has no
     /// command (`STOL-ask`).
     pub asks: Vec<Ask>,
+    /// **`STOL-retry`.** Each state's retry of its call, at most one for a
+    /// state: when the call ends `limited` or `timeout`, it is run once more
+    /// after the written wait (decision 0023, point 8).
+    pub retries: Vec<Retry>,
     /// What the stol's events carry of a record (decision 0039).
     pub carry: Carry,
 }
@@ -237,6 +241,19 @@ pub struct Timeout {
     pub after: u64,
 }
 
+/// **`STOL-retry`.** A state's retry: when the state's call ends `limited`
+/// or `timeout`, a record waits the written time and the call is run once
+/// more. A second `limited` or `timeout` is as any other failure: the failed
+/// ways out are tried (decision 0023, point 8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Retry {
+    /// The state whose call this retry is for.
+    pub state: String,
+    /// How long a record waits before the call is run again, in
+    /// milliseconds.
+    pub after_ms: u64,
+}
+
 /// A stol whose parts have been checked against each other.
 ///
 /// Every field is private and [`Stol::new`] is the only way to obtain one, so
@@ -249,6 +266,7 @@ pub struct Stol<R, P = ()> {
     timeouts: Vec<Timeout>,
     commands: Vec<Command>,
     asks: Vec<Ask>,
+    retries: Vec<Retry>,
     carry: Carry,
 }
 
@@ -261,7 +279,8 @@ impl<R, P> Stol<R, P> {
     /// (`STOL-verb`), then each way out after a command that can never be
     /// taken (`STOL-exit`), in row order, then each way out of a state with
     /// a command that is neither after it nor its timeout, in row order,
-    /// then the manifest's name and endpoint. Construction does no IO: no
+    /// then each retry of a state with no call (`STOL-retry`), then the
+    /// manifest's name and endpoint. Construction does no IO: no
     /// clock, no socket, no fetch.
     ///
     /// A weave says which states it has and which is the start; see
@@ -279,10 +298,11 @@ impl<R, P> Stol<R, P> {
             timeouts,
             commands,
             asks,
+            retries,
             carry,
         } = parts;
 
-        let mut errors = check_table_and_commands(&table, &commands, &asks, &timeouts);
+        let mut errors = check_table_and_commands(&table, &commands, &asks, &timeouts, &retries);
         check_manifest(&manifest, &mut errors);
         if !errors.is_empty() {
             return Err(errors);
@@ -296,6 +316,7 @@ impl<R, P> Stol<R, P> {
             timeouts,
             commands,
             asks,
+            retries,
             carry,
         })
     }
@@ -356,6 +377,19 @@ impl<R, P> Stol<R, P> {
         self.asks.iter().find(|ask| ask.state == state)
     }
 
+    /// **`STOL-retry`.** Each state's retry of its call, at most one for a
+    /// state.
+    #[must_use]
+    pub fn retries(&self) -> &[Retry] {
+        &self.retries
+    }
+
+    /// **`STOL-retry`.** The retry of `state`, when it has one.
+    #[must_use]
+    pub fn retry(&self, state: &str) -> Option<&Retry> {
+        self.retries.iter().find(|retry| retry.state == state)
+    }
+
     /// What the stol's events carry of a record, as its weave says
     /// (decision 0039).
     #[must_use]
@@ -377,7 +411,8 @@ impl<R, P> Stol<R, P> {
 /// **`STOL-construct`.** Every fault of the table and the commands, in the
 /// order [`Stol::new`] documents: the table's, then the commands', then each
 /// way out beside a command. An ask is a call: a way out after it is not
-/// one out of a state with none. Everything but the manifest, whose address is
+/// one out of a state with none. Then each retry of a state with no call
+/// (`STOL-retry`). Everything but the manifest, whose address is
 /// the caller's: [`Weave::parts`](crate::define::Weave::parts)
 /// runs this too, so a weave with faults of its own says these as well.
 pub(crate) fn check_table_and_commands<R, P>(
@@ -385,11 +420,32 @@ pub(crate) fn check_table_and_commands<R, P>(
     commands: &[Command],
     asks: &[Ask],
     timeouts: &[Timeout],
+    retries: &[Retry],
 ) -> Vec<ConstructionError> {
     let mut errors = check_table(table);
     check_commands(commands, asks, table, &mut errors);
     check_beside_commands(commands, table, timeouts, &mut errors);
+    check_retries(commands, asks, retries, &mut errors);
     errors
+}
+
+/// **`STOL-retry`.** Add to `errors` each retry of a state that has no call,
+/// neither a command nor an ask: retry belongs on a state with a call.
+fn check_retries(
+    commands: &[Command],
+    asks: &[Ask],
+    retries: &[Retry],
+    errors: &mut Vec<ConstructionError>,
+) {
+    for retry in retries {
+        let called = commands.iter().any(|command| command.state == retry.state)
+            || asks.iter().any(|ask| ask.state == retry.state);
+        if !called {
+            errors.push(ConstructionError::RetryWithoutCall {
+                state: retry.state.clone(),
+            });
+        }
+    }
 }
 
 /// Every fault in `table`, in row order; within a row: empty fields, then
@@ -696,6 +752,12 @@ pub enum ConstructionError {
         /// The name of the model it asks.
         model: String,
     },
+    /// **`STOL-retry`.** A state has `retry` and no call, neither a command
+    /// nor an ask. Retry belongs on a state with a call.
+    RetryWithoutCall {
+        /// The state that has the retry.
+        state: String,
+    },
 }
 
 impl ConstructionError {
@@ -771,8 +833,15 @@ impl fmt::Display for ConstructionError {
                 f,
                 "state {state:?} asks the model {model:?}, which the weave does not reach: list it at the top, as in \"reaches\": {{ \"models\": [{model:?}] }}"
             ),
+            Self::RetryWithoutCall { state } => write!(
+                f,
+                "state {state:?} has a retry and no command or ask; retry belongs on a state with a call"
+            ),
         }
     }
 }
 
 impl std::error::Error for ConstructionError {}
+
+#[cfg(test)]
+mod tests;

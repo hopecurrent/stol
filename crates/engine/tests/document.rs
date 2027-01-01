@@ -454,7 +454,7 @@ fn stol_construct_weave_document_errors_say_what_is_wrong() {
         (r#"{ "state": [] }"#.to_string(), "each state"),
         (
             r#"{ "weavecode": 0.1, "state": { "a": { "moves": [] } } }"#.to_string(),
-            "unknown field `moves`, expected one of `why`, `rests`, `run`, `take`, `query`, `ask`, `move`",
+            "unknown field `moves`, expected one of `why`, `rests`, `run`, `take`, `query`, `ask`, `retry`, `move`",
         ),
         (
             r#"{ "weavecode": 0.1, "state": { "a": "b" } }"#.to_string(),

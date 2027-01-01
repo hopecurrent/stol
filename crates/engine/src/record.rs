@@ -103,6 +103,19 @@ pub struct Held<R> {
     /// here. A record that moves drops it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<u64>,
+    /// **`STOL-retry`.** Whether the present stay has already retried its
+    /// command once: when the command ends `limited` or `timeout`, the
+    /// state's retry runs it one more time, and this says the stay is past
+    /// that one retry (decision 0023, point 8). A record that moves drops
+    /// it: a stay begins unretried.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub retried: bool,
+}
+
+/// Whether `b` is `false`: what a `bool` left out of JSON when it is `false`
+/// skips by ([`Held::retried`]).
+fn is_false(b: &bool) -> bool {
+    !b
 }
 
 impl<R> Held<R> {
@@ -117,6 +130,7 @@ impl<R> Held<R> {
             since,
             log: Vec::new(),
             command: None,
+            retried: false,
         }
     }
 
@@ -747,6 +761,9 @@ where
     // The command of the stay left is done with: an ending reported for it
     // finds no record.
     held.command = None;
+    // The stay left is done with too: the stay begun here has not retried
+    // (`STOL-retry`).
+    held.retried = false;
     // Entering a state with a command starts it, and entering one that
     // asks makes the ask, for the stay begun here.
     let started = Started::of(stol, &new_state, &held)?;
@@ -762,3 +779,6 @@ where
         asked,
     })
 }
+
+#[cfg(test)]
+mod tests;

@@ -685,3 +685,61 @@ fn check_0048_rest_not_said_is_said_of_no_example_weave() {
         );
     }
 }
+
+/// **`STOL-retry`** / decision 0023, point 8. A state that says `retry`
+/// beside its call has no fault: `check` starts the weave. The call may be
+/// a command (`run`) or an ask, and `retry` belongs beside either.
+#[test]
+fn check_0023_stol_retry_beside_a_call_has_no_fault() {
+    let command = r#"{
+  "weavecode": 0.1,
+  "start": "a",
+  "state": {
+    "a": { "run": "./x", "retry": "1h", "move": [{ "completed": "b" }] },
+    "b": {}
+  }
+}"#;
+    let ask = r#"{
+  "weavecode": 0.1,
+  "reaches": { "models": ["writer"] },
+  "start": "drafting",
+  "state": {
+    "drafting": {
+      "ask": { "model": "writer", "prompt": "idea", "into": "draft" },
+      "retry": "1h",
+      "move": [{ "completed": "drafted" }]
+    },
+    "drafted": {}
+  }
+}"#;
+
+    assert_eq!(check(command), Vec::<Fault>::new());
+    assert_eq!(check(ask), Vec::<Fault>::new());
+}
+
+/// **`STOL-retry`** / decision 0023, point 8. A state that says `retry`
+/// and has no call — neither a command nor an ask — is a fault, code
+/// `retry-without-call`, placed at its `retry` key, in the host's own
+/// words: retry belongs on a state with a call.
+#[test]
+fn check_0023_stol_retry_without_a_call_is_a_fault_at_its_key() {
+    let weave = r#"{
+  "weavecode": 0.1,
+  "start": "a",
+  "state": {
+    "a": { "retry": "1h", "move": [{ "go": "b" }] },
+    "b": {}
+  }
+}"#;
+
+    assert_eq!(
+        check(weave),
+        [Fault {
+            line: 5,
+            column: 12,
+            path: "/state/a/retry".to_string(),
+            code: "retry-without-call",
+            message: "state \"a\" has a retry and no command or ask; retry belongs on a state with a call".to_string(),
+        }]
+    );
+}

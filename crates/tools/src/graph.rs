@@ -25,6 +25,10 @@
 //!   `finished`, `failed`, `returned` or `forwarded` (**`STOL-rests`**,
 //!   decision 0048, point 13). A state that says none is drawn as it was
 //!   before the key was. `why` is not drawn.
+//! - A state whose call is retried says `retry` and its wait under its
+//!   command, in words like an `after` way out: `retry 1h`
+//!   (**`STOL-retry`**, decision 0023, point 8). A state whose call is not
+//!   retried says nothing of it.
 //! - The main path is drawn first, so the drawing lays it down the page,
 //!   on the left where the layout puts what is written first there: from
 //!   the start, each state's way out with no condition, taken when its
@@ -46,6 +50,7 @@
 //! Both drawings are written from one [`Drawing`].
 
 use std::fmt::Write as _;
+use std::time::Duration;
 
 use serde_json::Value;
 use stol_core::{Exited, Expr, Op};
@@ -110,6 +115,10 @@ pub struct State {
     /// writer`; `None` for a state with no call (decision 0028, item 24.17;
     /// **`STOL-ask`**).
     pub command: Option<String>,
+    /// **`STOL-retry`.** The wait before the state's call is run once more,
+    /// written as [`write_duration`] writes it, or `None` for a state whose
+    /// call is not retried (decision 0023, point 8).
+    pub retry: Option<String>,
 }
 
 /// One way out of a [`Drawing`], between two of its states' places.
@@ -148,6 +157,29 @@ impl Drawing {
         }
         let names = weave.states();
         let place = |name: &str| names.iter().position(|state| *state == name).unwrap_or(0);
+
+        // **`STOL-retry`.** Each state's retry, read from the parts the
+        // weave makes as the calls are: a weave with faults never reaches
+        // here, so the parts are made. A retry is drawn as its wait, written
+        // as `write_duration` writes it (`retry 1h`; decision 0023, point
+        // 8).
+        let waits: Vec<(String, u64)> = weave
+            .clone()
+            .parts::<Value, ()>("")
+            .map(|parts| {
+                parts
+                    .retries
+                    .into_iter()
+                    .map(|retry| (retry.state, retry.after_ms))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let retry = |name: &str| {
+            waits
+                .iter()
+                .find(|(state, _)| state == name)
+                .map(|(_, after)| write_duration(Duration::from_millis(*after)))
+        };
 
         let mut read = Vec::new();
         for (from, name) in names.iter().enumerate() {
@@ -215,6 +247,7 @@ impl Drawing {
                             .ask(name)
                             .map(|ask| cut(&format!("ask {}", ask.model)))
                     }),
+                retry: retry(name),
             })
             .collect();
         let edge = |way: &Read| Edge {
@@ -263,6 +296,9 @@ impl Drawing {
             if let Some(command) = &state.command {
                 let _ = writeln!(text, "    {id} : {}", escaped(command));
             }
+            if let Some(retry) = &state.retry {
+                let _ = writeln!(text, "    {id} : retry {}", escaped(retry));
+            }
         }
         let _ = writeln!(text, "    [*] --> {}", id(self.start));
         for edge in &self.edges {
@@ -304,6 +340,10 @@ impl Drawing {
             if let Some(command) = &state.command {
                 label.push_str("\\n");
                 label.push_str(&quoted(command));
+            }
+            if let Some(retry) = &state.retry {
+                label.push_str("\\n");
+                label.push_str(&quoted(&format!("retry {retry}")));
             }
             let _ = writeln!(text, "    s{place} [label=\"{label}\"];");
         }

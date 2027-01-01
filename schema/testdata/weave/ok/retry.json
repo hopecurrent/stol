@@ -1,0 +1,15 @@
+{
+  "weavecode": 0.1,
+  "start": "one-purpose",
+  "state": {
+    "one-purpose": {
+      "take": "one-purpose",
+      "retry": "1h",
+      "move": [
+        { "completed": "broken" },
+        { "failed": "broken" }
+      ]
+    },
+    "broken": {}
+  }
+}

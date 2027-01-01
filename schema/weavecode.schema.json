@@ -395,6 +395,10 @@
                     "description": "The state's command; the JSON it printed is for the ways out to read.",
                     "$ref": "#/$defs/Line"
                 },
+                "retry": {
+                    "description": "How long to wait and re-try the state's command or ask when it ended `limited` or `timeout`: a whole number and ms, s, m, h or d, as in `1h`. At most one retry.",
+                    "$ref": "#/$defs/Duration"
+                },
                 "rests": {
                     "description": "That a record held in the state has come to rest there, and which kind of rest it is. Not beside a command.",
                     "$ref": "#/$defs/Rests"

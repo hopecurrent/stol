@@ -173,7 +173,7 @@ use std::collections::BTreeMap;
 
 use crate::carry::{Carry, Say};
 use crate::construct::{
-    Ask, Command, ConstructionError, Line, Question, StolParts, Timeout, Verb,
+    Ask, Command, ConstructionError, Line, Question, Retry, StolParts, Timeout, Verb,
     check_table_and_commands,
 };
 
@@ -382,6 +382,11 @@ pub struct Weave {
     /// **`STOL-rests`.** How a record held in each state that says `rests`
     /// rests there, by the state's name (decision 0048, point 5).
     rests: BTreeMap<String, Rests>,
+    /// **`STOL-retry`.** Each state's retry of its call, in the order
+    /// written: when the call ends `limited` or `timeout`, a record waits
+    /// the written time and the call is run once more (decision 0023,
+    /// point 8).
+    retries: Vec<Retry>,
 }
 
 impl Weave {
@@ -586,7 +591,15 @@ impl Weave {
                     _ => None,
                 })
                 .collect();
-            let rows = check_table_and_commands(&table, &self.commands, &self.asks, &timeouts);
+            // **`STOL-retry`.** Each `retry` is also said as data, so a step
+            // can wait and run the call once more without reading the weave.
+            let rows = check_table_and_commands(
+                &table,
+                &self.commands,
+                &self.asks,
+                &timeouts,
+                &self.retries,
+            );
             errors.extend(rows.into_iter().filter(|error| {
                 !matches!(error, ConstructionError::DeadRow { row, .. } if dead.contains(row))
             }));
@@ -605,6 +618,7 @@ impl Weave {
             timeouts,
             commands: self.commands,
             asks: self.asks,
+            retries: self.retries,
             carry: Carry {
                 fields: self.says.get(TRACE).cloned().unwrap_or_default(),
                 ways: self
@@ -968,6 +982,21 @@ impl State<false> {
         }
         self
     }
+
+    /// **`STOL-retry`.** `"retry": duration`: the call written for this
+    /// state, when it ends `limited` or `timeout`, waits `duration` and is
+    /// run once more. A second `limited` or `timeout` is as any other
+    /// failure, tried against the failed ways out; `completed` lands as
+    /// always (decision 0023, point 8). Written before the ways out, after
+    /// the call, as in `.run("./check").retry(minutes(1))`.
+    #[must_use]
+    pub fn retry(mut self, duration: Duration) -> Self {
+        self.weave.retries.push(Retry {
+            state: self.name.clone(),
+            after_ms: millis(duration),
+        });
+        self
+    }
 }
 
 /// **`STOL-verb`.** A list, the program and each argument, as a command is
@@ -1078,3 +1107,6 @@ impl Conditioned {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

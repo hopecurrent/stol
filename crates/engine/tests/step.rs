@@ -12,8 +12,8 @@ use stol_core::{Exited, Transition};
 use stol_engine::construct::{Stol, StolParts};
 use stol_engine::define::Weave;
 use stol_engine::{
-    Arrival, Command, Ended, Engine, Gone, Held, MemoryStore, Outcome, Reason, StepError, Store,
-    Verb,
+    Arrival, Cause, Command, Ended, Engine, Gone, Held, MemoryStore, Outcome, Question, Reason,
+    StepError, Store, Verb,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -706,5 +706,209 @@ fn decision_0025_a_posted_state_field_is_an_ordinary_field() -> TestResult {
     engine.step(&[], &[], 1_050)?;
     let held = engine.store().get("1").ok_or("not held")?;
     assert_eq!((held.state.as_str(), &held.record), ("held", &sent));
+    Ok(())
+}
+
+/// **`STOL-retry`.** A weave whose `working` state runs one command, and
+/// tries again, once, 100ms after the command ends `limited` or `timeout`;
+/// a second such ending, and every other, goes to `broken`.
+#[rustfmt::skip]
+fn retrying() -> Weave {
+    Weave::new()
+        .start("working")
+        .state("working")
+            .run("true")
+            .retry(Duration::from_millis(100))
+            .completed("done")
+            .failed("broken")
+        .state("done")
+        .state("broken")
+        .into()
+}
+
+/// **`STOL-retry`.** A weave whose `working` state asks a model, and tries
+/// again, once, 100ms after the ask ends `limited` or `timeout`.
+#[rustfmt::skip]
+fn asking() -> Weave {
+    Weave::new()
+        .reaches(["writer"])
+        .start("working")
+        .state("working")
+            .ask("writer", Question::prompt("idea"), "draft")
+            .retry(Duration::from_millis(100))
+            .completed("done")
+            .failed("broken")
+        .state("done")
+        .state("broken")
+        .into()
+}
+
+/// The engine over `weave`, named `stol`, its endpoint filled in.
+fn engine_over(weave: Weave, stol: &str) -> Result<Engine<Value, MemoryStore<Value>>, String> {
+    let mut parts: StolParts<Value> = weave.parts(stol).map_err(|e| format!("{e:?}"))?;
+    parts.manifest.endpoint = format!("http://{stol}.test");
+    Ok(Engine::new(
+        Stol::new(parts).map_err(|e| format!("{e:?}"))?,
+        MemoryStore::new(),
+    ))
+}
+
+/// The host's word that command `number` ended `timeout`, printed nothing.
+fn timed_out(number: u64) -> Ended {
+    Ended {
+        number,
+        exited: Exited::Failed,
+        printed: Vec::new(),
+        ending: stol_engine::step::Ending::default(),
+        cause: Cause::Timeout,
+    }
+}
+
+/// **`STOL-retry`.** A command that ends `timeout` on a state with a retry
+/// stays: nothing moves, no command runs while it waits, and the ending is
+/// still shown. The record is due after the written time, and the command is
+/// started again then, with a new number, handed the record as it stands.
+#[test]
+fn stol_retry_a_timeout_stays_and_tries_again_after_the_wait() -> TestResult {
+    let mut engine = engine_over(retrying(), "retrying")?;
+    let placed = engine.step(&[posted()], &[], 1_000)?;
+    let number = placed.started.first().ok_or("no command started")?.number;
+
+    let waited = engine.step(&[], &[timed_out(number)], 1_010)?;
+
+    // The ending is shown; nothing moved, nothing started while it waits,
+    // and the record is due again after the written 100ms.
+    assert_eq!(waited.shown.len(), 1);
+    assert_eq!(waited.shown[0].number, number);
+    assert!(waited.moved.is_empty());
+    assert!(waited.started.is_empty());
+    assert!(waited.gone.is_empty());
+    assert_eq!(waited.wake, Some(1_110));
+    let held = engine.store().get("1").ok_or("not held")?;
+    assert_eq!(held.state, "working");
+    assert_eq!(held.command, None);
+    assert!(held.retried);
+
+    // The wait elapses: the command runs once more, numbered afresh, and the
+    // record stands where it did, still past its one retry.
+    let again = engine.step(&[], &[], 1_110)?;
+    let began = again.started.first().ok_or("no command started again")?;
+    assert_ne!(began.number, number);
+    assert_eq!(began.state, "working");
+    let held = engine.store().get("1").ok_or("not held")?;
+    assert_eq!(held.state, "working");
+    assert_eq!(held.command, Some(began.number));
+    assert!(held.retried);
+    Ok(())
+}
+
+/// **`STOL-retry`.** An ask that failed `limited` (an answer of 429) on a
+/// state with a retry waits as a command does, and the ask is made again,
+/// numbered afresh, after the written time.
+#[test]
+fn stol_retry_a_limited_ask_waits_and_is_made_again() -> TestResult {
+    let mut engine = engine_over(asking(), "asking")?;
+    let placed = engine.step(&[Arrival::handed(json!({ "idea": "a lamp" }))], &[], 1_000)?;
+    let number = placed.asked.first().ok_or("nothing asked")?.number;
+
+    let limited = Ended {
+        number,
+        exited: Exited::Failed,
+        printed: br#"{ "ended": "limited", "status": 429 }"#.to_vec(),
+        ending: stol_engine::step::Ending::default(),
+        cause: Cause::Exited,
+    };
+    let waited = engine.step(&[], &[limited], 1_010)?;
+
+    assert!(waited.moved.is_empty());
+    assert!(waited.asked.is_empty());
+    assert_eq!(waited.wake, Some(1_110));
+    let held = engine.store().get("1").ok_or("not held")?;
+    assert_eq!(held.state, "working");
+    assert!(held.retried);
+
+    let again = engine.step(&[], &[], 1_110)?;
+    let asked = again.asked.first().ok_or("nothing asked again")?;
+    assert_ne!(asked.number, number);
+    assert!(again.started.is_empty());
+    let held = engine.store().get("1").ok_or("not held")?;
+    assert_eq!(held.state, "working");
+    assert_eq!(held.command, Some(asked.number));
+    Ok(())
+}
+
+/// **`STOL-retry`.** A second `timeout` is as any other failure: past its
+/// one retry, the record goes the `failed` way out and no command is
+/// started again.
+#[test]
+fn stol_retry_a_second_timeout_goes_the_failed_way_out() -> TestResult {
+    let mut engine = engine_over(retrying(), "retrying")?;
+    let placed = engine.step(&[posted()], &[], 1_000)?;
+    let first = placed.started.first().ok_or("no command started")?.number;
+    engine.step(&[], &[timed_out(first)], 1_010)?;
+
+    let again = engine.step(&[], &[], 1_110)?;
+    let second = again
+        .started
+        .first()
+        .ok_or("no command started again")?
+        .number;
+    let last = engine.step(&[], &[timed_out(second)], 1_120)?;
+
+    assert!(last.started.is_empty());
+    let held = engine.store().get("1").ok_or("not held")?;
+    assert_eq!(held.state, "broken");
+    Ok(())
+}
+
+/// **`STOL-retry`.** A failure the retry does not name — `exited`,
+/// `unstarted`, `restarted` — goes the `failed` way out at once, even with a
+/// retry written, and the record is not marked retried.
+#[test]
+fn stol_retry_another_failure_goes_the_failed_way_out_at_once() -> TestResult {
+    for cause in [Cause::Exited, Cause::Unstarted, Cause::Restarted] {
+        let mut engine = engine_over(retrying(), "retrying")?;
+        let placed = engine.step(&[posted()], &[], 1_000)?;
+        let number = placed.started.first().ok_or("no command started")?.number;
+        let ended = Ended {
+            number,
+            exited: Exited::Failed,
+            printed: Vec::new(),
+            ending: stol_engine::step::Ending::default(),
+            cause,
+        };
+
+        let stepped = engine.step(&[], &[ended], 1_010)?;
+
+        assert!(stepped.started.is_empty(), "{}", cause.word());
+        let held = engine.store().get("1").ok_or("not held")?;
+        assert_eq!(held.state, "broken", "{}", cause.word());
+        assert!(!held.retried, "{}", cause.word());
+    }
+    Ok(())
+}
+
+/// **`STOL-retry`.** An ask that failed another way — `refused`, say — is
+/// not retried, even with a retry written: it goes the `failed` way out at
+/// once.
+#[test]
+fn stol_retry_an_ask_that_failed_otherwise_goes_the_failed_way_out() -> TestResult {
+    let mut engine = engine_over(asking(), "asking")?;
+    let placed = engine.step(&[Arrival::handed(json!({ "idea": "a lamp" }))], &[], 1_000)?;
+    let number = placed.asked.first().ok_or("nothing asked")?.number;
+
+    let refused = Ended {
+        number,
+        exited: Exited::Failed,
+        printed: br#"{ "ended": "refused" }"#.to_vec(),
+        ending: stol_engine::step::Ending::default(),
+        cause: Cause::Exited,
+    };
+    let stepped = engine.step(&[], &[refused], 1_010)?;
+
+    assert!(stepped.asked.is_empty());
+    let held = engine.store().get("1").ok_or("not held")?;
+    assert_eq!(held.state, "broken");
+    assert!(!held.retried);
     Ok(())
 }

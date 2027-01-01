@@ -1,0 +1,18 @@
+{
+  "weavecode": 0.1,
+  "why": "A command that is limited or times out is waited on and retried once before the work is called broken.",
+  "start": "working",
+  "state": {
+    "working": {
+      "why": "One command runs, and is retried once after a wait when it ends limited or timeout.",
+      "run": "true",
+      "retry": "100ms",
+      "move": [
+        { "completed": "done" },
+        { "failed": "broken" }
+      ]
+    },
+    "done": {},
+    "broken": {}
+  }
+}

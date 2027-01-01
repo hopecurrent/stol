@@ -13,6 +13,7 @@
 //! file, in `fixtures/`.
 
 use std::error::Error;
+use std::time::Duration;
 
 use stol_core::{Expr, Op};
 use stol_engine::Rests;
@@ -809,5 +810,83 @@ fn stol_rests_a_state_that_says_none_is_drawn_as_before() -> TestResult {
     assert!(dot.contains(" [label=\"ready\"];\n"), "{dot}");
     assert!(dot.contains(" [label=\"sent-back\"];\n"), "{dot}");
     assert!(dot.contains(" [label=\"broken\"];\n"), "{dot}");
+    Ok(())
+}
+
+/// **`STOL-retry`**, decision 0023, point 8: a state whose call is retried
+/// is drawn with `retry` and its wait under its command, below the command
+/// and above the ways out, in Mermaid a line of the state's own and in DOT
+/// the line after the command in its label. The wait is written as the
+/// weave's other times are, in the longest whole unit: an hour is `1h`.
+#[test]
+fn stol_retry_graph_draws_the_wait_under_the_command() -> TestResult {
+    let weave: Weave = Weave::new()
+        .start("checking")
+        .state("checking")
+        .take("./check")
+        .retry(Duration::from_secs(3600))
+        .completed("landed")
+        .failed("broken")
+        .state("landed")
+        .state("broken")
+        .into();
+    let drawing = mermaid(&weave).map_err(|faults| format!("{faults:?}"))?;
+    let expected = format!(
+        "{HEAD}    checking : take ./check
+    checking : retry 1h
+    [*] --> checking
+    checking --> landed
+    checking --> broken: failed
+    landed --> [*]
+    broken --> [*]
+"
+    );
+    assert_eq!(drawing, expected);
+
+    let drawing = Drawing::of(&weave).map_err(|faults| format!("{faults:?}"))?;
+    assert_eq!(
+        drawing.dot(),
+        "\
+digraph {
+    rankdir=TB;
+    node [shape=box, style=\"rounded,filled\", fillcolor=\"white\"];
+    start [shape=point, label=\"\", fillcolor=\"black\"];
+    end [shape=doublecircle, label=\"\"];
+    s0 [label=\"checking\\ntake ./check\\nretry 1h\"];
+    s1 [label=\"landed\"];
+    s2 [label=\"broken\"];
+    start -> s0;
+    s0 -> s1 [weight=10];
+    s0 -> s2 [label=\"failed\"];
+    s1 -> end;
+    s2 -> end;
+}
+"
+    );
+    Ok(())
+}
+
+/// **`STOL-retry`**: a weave whose states are not retried is drawn as it
+/// was before the key: no state holds a retry and neither drawing says one,
+/// in Mermaid or in DOT.
+#[test]
+fn stol_retry_graph_draws_nothing_without_a_retry() -> TestResult {
+    let weave: Weave = Weave::new()
+        .start("checking")
+        .state("checking")
+        .take("./check")
+        .completed("landed")
+        .failed("broken")
+        .state("landed")
+        .state("broken")
+        .into();
+    let drawing = Drawing::of(&weave).map_err(|faults| format!("{faults:?}"))?;
+    assert!(drawing.states.iter().all(|state| state.retry.is_none()));
+    assert!(
+        !drawing.mermaid().contains("retry"),
+        "{}",
+        drawing.mermaid()
+    );
+    assert!(!drawing.dot().contains("retry"), "{}", drawing.dot());
     Ok(())
 }

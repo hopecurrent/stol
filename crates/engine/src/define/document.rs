@@ -16,8 +16,8 @@ use stol_core::{Exited, Expr};
 
 use std::collections::BTreeMap;
 
-use super::{Condition, Rests, WEAVECODE_VERSION, WayOut, Weave};
-use crate::construct::{Ask, Command, Line, Question, Verb};
+use super::{Condition, Rests, WEAVECODE_VERSION, WayOut, Weave, millis};
+use crate::construct::{Ask, Command, Line, Question, Retry, Verb};
 
 /// The units a length of time is written in, longest first, each with its
 /// length in milliseconds.
@@ -392,6 +392,10 @@ struct Body {
     /// **`STOL-ask`.** The state's ask, written where a command is: a state
     /// has one call, a command or an ask.
     ask: Option<Ask>,
+    /// **`STOL-retry`.** The state's retry, written beside its call: how
+    /// long a record waits before the call is run once more when it ends
+    /// `limited` or `timeout` (decision 0023, point 8).
+    retry: Option<Span>,
     ways: Vec<WayOut>,
 }
 
@@ -431,6 +435,9 @@ impl Serialize for Body {
         }
         if let Some(ask) = &self.ask {
             map.serialize_entry("ask", &Asked(ask))?;
+        }
+        if let Some(retry) = &self.retry {
+            map.serialize_entry("retry", retry)?;
         }
         if !self.ways.is_empty() {
             let ways: Vec<Way> = self
@@ -512,12 +519,15 @@ impl<'de> DeserializeSeed<'de> for BodySeed<'_> {
             }
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Body, A::Error> {
-                const KEYS: [&str; 7] = ["why", "rests", "run", "take", "query", "ask", "move"];
+                const KEYS: [&str; 8] = [
+                    "why", "rests", "run", "take", "query", "ask", "retry", "move",
+                ];
                 let mut why: Option<Why> = None;
                 let mut rests = None;
                 let mut ways = None;
                 let mut command: Option<(Verb, Line)> = None;
                 let mut ask: Option<Ask> = None;
+                let mut retry: Option<Span> = None;
                 while let Some(key) = map.next_key::<String>()? {
                     if key == "ask" {
                         if ask.is_some() {
@@ -535,6 +545,10 @@ impl<'de> DeserializeSeed<'de> for BodySeed<'_> {
                     }
                     if key == "rests" {
                         once(&mut rests, "rests", &mut map)?;
+                        continue;
+                    }
+                    if key == "retry" {
+                        once(&mut retry, "retry", &mut map)?;
                         continue;
                     }
                     if key == "move" {
@@ -569,6 +583,7 @@ impl<'de> DeserializeSeed<'de> for BodySeed<'_> {
                     rests,
                     command,
                     ask,
+                    retry,
                     ways: ways.unwrap_or_default(),
                 })
             }
@@ -1019,6 +1034,13 @@ impl From<Weave> for Document {
                 body.ask.get_or_insert(ask);
             }
         }
+        for retry in weave.retries {
+            // **`STOL-retry`.** A retry is read only on a state the document
+            // opens.
+            if let Some((_, body)) = states.iter_mut().find(|(name, _)| *name == retry.state) {
+                body.retry = Some(Span(Duration::from_millis(retry.after_ms)));
+            }
+        }
 
         Self {
             weavecode: Some(WEAVECODE_VERSION),
@@ -1071,8 +1093,19 @@ impl TryFrom<Document> for Weave {
             if let Some(ask) = body.ask {
                 weave.asks.push(ask);
             }
+            if let Some(retry) = body.retry {
+                // **`STOL-retry`.** The retry is written in milliseconds, as
+                // the parts carry it.
+                weave.retries.push(Retry {
+                    state: state.clone(),
+                    after_ms: millis(retry.0),
+                });
+            }
             weave.states.push(state);
         }
         Ok(weave)
     }
 }
+
+#[cfg(test)]
+mod tests;

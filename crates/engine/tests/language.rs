@@ -34,7 +34,15 @@ const WORDS: [(&str, &[&str]); 5] = [
     ),
     (
         "commands",
-        &["run", "take", "query", "ask", "completed", "failed"],
+        &[
+            "run",
+            "take",
+            "query",
+            "ask",
+            "retry",
+            "completed",
+            "failed",
+        ],
     ),
     (
         "fields",
@@ -47,7 +55,7 @@ const WORDS: [(&str, &[&str]); 5] = [
 
 /// Each word, and the Rust calls that write it. `move` is the list of ways
 /// out a state holds: every call on an open state writes into it.
-const CALLS: [(&str, &[&str]); 26] = [
+const CALLS: [(&str, &[&str]); 27] = [
     ("start", &["Weave::start", "State::start"]),
     ("reaches", &["Weave::reaches"]),
     ("state", &["Weave::state", "State::state", "Exit::state"]),
@@ -60,6 +68,7 @@ const CALLS: [(&str, &[&str]); 26] = [
     ("take", &["State::take"]),
     ("query", &["State::query", "Expr::query"]),
     ("ask", &["State::ask"]),
+    ("retry", &["State::retry"]),
     ("completed", &["State::completed", "Exit::completed"]),
     ("failed", &["State::failed", "Exit::failed"]),
     ("field", &["Expr::field"]),
@@ -125,6 +134,7 @@ fn every_word() -> Weave {
         .says("refused", Vec::<String>::new())
         .state("received")
             .run("./validate --strict")
+            .retry(minutes(1))
             .completed("checking").when(compare(Op::Ge, "size", 3))
             .completed("building").say("built")
             .failed("refused")
@@ -157,6 +167,7 @@ const EVERY_WORD: &str = r#"{
     "state": {
         "received": {
             "run": "./validate --strict",
+            "retry": "1m",
             "move": [
                 { "completed": "checking", "when": { "ge": ["size", 3] } },
                 { "completed": "building", "say": "built" },
